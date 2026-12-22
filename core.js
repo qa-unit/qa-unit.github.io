@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.5';
+export const VERSION = '0.6';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -224,34 +224,38 @@ export const CAN = {
   importPool: ['admin', 'distributor'],
   draw: ['admin', 'distributor'],
   assign: ['admin', 'distributor'],
-  presence: ['admin', 'supervisor', 'distributor', 'leader', 'assistant'],
-  evaluate: ['evaluator', 'leader', 'assistant'],
-  decidePending: ['admin', 'supervisor', 'leader', 'assistant'],
-  approveNA: ['admin', 'supervisor', 'leader', 'assistant'],
+  presence: ['admin', 'supervisor', 'distributor', 'leader'],
+  evaluate: ['evaluator', 'leader'],
+  decidePending: ['admin', 'supervisor', 'leader'],
+  approveNA: ['admin', 'supervisor', 'leader'],
   editArchive: ['admin', 'supervisor'],
   ncNotify: ['admin', 'supervisor', 'excellence', 'leader'],
-  ncRespond: ['admin', 'supervisor', 'excellence'],
   reviewDraw: ['admin', 'supervisor', 'leader'],
-  review: ['admin', 'supervisor', 'leader', 'assistant'],
+  review: ['admin', 'supervisor', 'leader'],
   excellence: ['admin', 'supervisor', 'excellence'],
-  recordCreate: ['admin', 'supervisor', 'excellence', 'leader', 'assistant', 'evaluator'],
+  recordCreate: ['admin', 'supervisor', 'excellence', 'leader', 'evaluator'],
   settings: ['admin'],
   users: ['admin'],
   employees: ['admin', 'supervisor'],
-  reports: ['admin', 'supervisor', 'leader', 'assistant', 'excellence', 'distributor'],
-  viewLog: ['admin', 'supervisor', 'leader', 'assistant', 'excellence'],
-  archiveAll: ['admin', 'supervisor', 'leader', 'assistant', 'excellence', 'distributor'],
+  reports: ['admin', 'supervisor', 'leader', 'excellence', 'distributor'],
+  viewLog: ['admin', 'supervisor', 'leader', 'excellence'],
+  archiveAll: ['admin', 'supervisor', 'leader', 'excellence', 'distributor'],
 };
 // النيابة وقت الإجازة: المساعد يصير قائد، أو القائد يصير مشرف، من تاريخ إلى تاريخ
 export const ACTING_ROLES = ['leader', 'supervisor'];
+export function isActing(u, day = todayRiyadh()) {
+  return !!u && ACTING_ROLES.includes(u.actingRole) && (u.actingFrom || '9999') <= day && day <= (u.actingUntil || '');
+}
+// مساعد القائد مقيّم عادي، ويآخذ صلاحيات القائد بس وقت النيابة
 export function effectiveRole(u, day = todayRiyadh()) {
-  if (u && ACTING_ROLES.includes(u.actingRole) && (u.actingFrom || '9999') <= day && day <= (u.actingUntil || '')) return u.actingRole;
-  return u?.role;
+  if (isActing(u, day)) return u.actingRole;
+  return u?.role === 'assistant' ? 'evaluator' : u?.role;
 }
 export function effectiveUser(u, day = todayRiyadh()) {
   if (!u) return u;
   const r = effectiveRole(u, day);
-  return r === u.role ? u : { ...u, role: r, baseRole: u.role, acting: { role: r, until: u.actingUntil } };
+  if (r === u.role) return u;
+  return { ...u, role: r, baseRole: u.role, ...(isActing(u, day) ? { acting: { role: r, until: u.actingUntil } } : {}) };
 }
 export function can(user, what) { return !!user && user.active !== false && (CAN[what] || []).includes(user.role); }
 function need(user, what) { if (!can(user, what)) throw new Error('ما عندك صلاحية لهذا الإجراء'); }
@@ -510,7 +514,7 @@ export const ACTIONS = {
     const s = db.samples[id]; if (!s) throw new Error('الطلب غير موجود');
     const T = tx(db, user);
     const own = user.employeeId && s.evaluatorId === user.employeeId;
-    const isLead = ['leader', 'assistant'].includes(user.role);
+    const isLead = user.role === 'leader';
     const isBoss = can(user, 'editArchive');
     if (!(own && can(user, 'evaluate')) && !isBoss && !(isLead && !s.locked)) throw new Error('هذا الطلب مو موزع لك');
     if (s.locked && !isBoss) throw new Error('الطلب مقفل لأنه في المراجعة الثانية');
@@ -585,28 +589,17 @@ export const ACTIONS = {
     return { changes: T.changes, result: row };
   },
 
-  // عدم المطابقة: التبليغ (تميز العمليات) ثم رد فريق التصحيح ثم الإغلاق
+  // عدم المطابقة: التبليغ ثم الإغلاق
   ncNotify(db, user, { ids }) {
     need(user, 'ncNotify');
     const T = tx(db, user); let n = 0;
     for (const id of ids) {
       const s = db.samples[id]; if (!s || s.ncState !== 'open') continue;
       T.put('samples', { ...s, ncState: 'sent', ncSentAt: todayRiyadh(), ncSentBy: user.id }); n++;
-      T.log('nc', `${s.caseNo}: تبليغ فريق التصحيح (${s.ncNo})`, { sampleId: id });
+      T.log('nc', `${s.caseNo}: تبليغ عدم المطابقة (${s.ncNo})`, { sampleId: id });
     }
-    T.log('nc', `تبليغ ${n} حالة عدم مطابقة لفريق التصحيح`);
+    T.log('nc', `تبليغ ${n} حالة عدم مطابقة`);
     return { changes: T.changes, result: { sent: n } };
-  },
-  ncRespond(db, user, { id, correctionNo, ownerNote, corrected }) { // تميز العمليات يسجل رد التصحيح
-    need(user, 'ncRespond');
-    const s = db.samples[id]; if (!s || !['sent', 'open'].includes(s.ncState)) throw new Error('الحالة مو بانتظار رد');
-    const T = tx(db, user);
-    if (!norm(ownerNote) && !norm(correctionNo)) throw new Error('اكتب رقم طلب التصحيح أو الرد');
-    const closed = corrected === 'yes' || !!norm(correctionNo);
-    const row = { ...s, correctionNo: norm(correctionNo), ownerNote: norm(ownerNote), corrected: corrected || (closed ? 'yes' : ''),
-      ncState: closed ? 'closed' : 'sent', ncClosedAt: closed ? todayRiyadh() : '', ncRespondedBy: user.id };
-    T.put('samples', row); T.log('nc', `${s.caseNo}: رد فريق التصحيح${closed ? ' وانقفلت' : ''}`, { sampleId: id });
-    return { changes: T.changes, result: row };
   },
 
   // المراجعة الثانية: صباح اليوم التالي على تقييمات أمس. القائد 10% والمشرف 5%، بدون تكرار
@@ -784,7 +777,7 @@ export function viewFor(db, user) {
   const reviews = {};
   for (const r of Object.values(db.reviews)) {
     if (['admin', 'supervisor'].includes(user.role)) reviews[r.id] = r;
-    else if (['leader', 'assistant'].includes(user.role) && r.level === 'leader') reviews[r.id] = r.state === 'open' ? pick(r, ['id', 'forDate', 'sampleId', 'caseNo', 'level', 'state']) : r;
+    else if (user.role === 'leader' && r.level === 'leader') reviews[r.id] = r.state === 'open' ? pick(r, ['id', 'forDate', 'sampleId', 'caseNo', 'level', 'state']) : r;
   }
   if (!['admin', 'supervisor'].includes(user.role)) {
     for (const r of Object.values(reviews)) if (r.state === 'open' && samples[r.sampleId]) samples[r.sampleId] = blind(samples[r.sampleId]);

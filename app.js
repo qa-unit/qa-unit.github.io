@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.5';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.5';
-import { buildXlsx, download } from './xlsx.js?v=0.5';
-import { demoPaste } from './demo.js?v=0.5';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.5';
+import * as C from './core.js?v=0.6';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.6';
+import { buildXlsx, download } from './xlsx.js?v=0.6';
+import { demoPaste } from './demo.js?v=0.6';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.6';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -101,7 +101,7 @@ function tabsFor() {
   if (can('importPool')) t.push(['draw', 'التوزيع']);
   if (can('evaluate')) t.push(['mine', 'تقييماتي']);
   if (can('archiveAll') || role === 'evaluator') t.push(['archive', 'الأرشيف']);
-  if (can('ncNotify') || can('ncRespond') || can('archiveAll')) t.push(['nc', 'عدم المطابقة']);
+  if (can('ncNotify') || can('archiveAll')) t.push(['nc', 'عدم المطابقة']);
   if (can('review') || can('reviewDraw')) t.push(['review', 'المراجعة الثانية']);
   t.push(['excellence', can('excellence') ? 'تميز العمليات' : 'الاستفسارات والمكتبة']);
   if (can('reports')) t.push(['reports', 'التقارير']);
@@ -390,7 +390,7 @@ const ARCH_COLS = [
   ['evalDate', 'تاريخ التقييم', 'green'], ['decision', 'قرار مقيم الجودة', 'green'], ['naReason', 'سبب عدم القابلية', 'green'], ['ncReason', 'سبب عدم المطابقة', 'green'],
   ['ncDesc', 'وصف عدم المطابقة', 'green'], ['errorType', 'نوع الخطأ', 'green'], ['severity', 'الدرجة', 'green'], ['refId', 'المرجع', 'green'], ['evalOps', 'عدد العمليات (المقيّم)', 'green'],
   ['toCorrect', 'البيانات المراد تصحيحها', 'green'], ['notes', 'الملاحظات والمقترحات', 'green'],
-  ['ncNo', 'رقم الملاحظة', ''], ['ncState', 'حالة عدم المطابقة', ''], ['correctionNo', 'رقم طلب التصحيح', ''], ['ownerNote', 'رد مسؤول العملية', ''], ['corrected', 'هل تم التعديل؟', ''],
+  ['ncNo', 'رقم الملاحظة', ''], ['ncState', 'حالة عدم المطابقة', ''],
   ['reviewDecision', 'قرار المراجعة الثانية', ''], ['reviewAgree', 'متفق؟', ''],
 ];
 const NC_STATE = { open: 'مفتوحة', sent: 'مبلّغة', closed: 'مقفلة', cancelled: 'ملغاة' };
@@ -431,20 +431,12 @@ function tabNc() {
     h('div', { class: 'grid' }, ...Object.entries(NC_STATE).filter(([k]) => k !== 'cancelled').map(([k, t]) => kpi(t, all.filter((s) => s.ncState === k).length))),
     h('div', { class: 'card' }, h('h2', {}, 'حالات عدم المطابقة'),
       h('div', { class: 'row' }, h('label', {}, 'الحالة', h('select', { onchange: (e) => { F.state = e.target.value; renderTab(); } }, h('option', { value: '' }, 'الكل'), Object.entries(NC_STATE).map(([k, t]) => h('option', { value: k, selected: F.state === k }, t)))),
-        can('ncNotify') ? h('button', { class: 'btn gold', onclick: () => picks.size ? run(() => act('ncNotify', { ids: [...picks] }), (r) => `تبلّغ ${r.sent}`) : toast('أشّر على الحالات أول', true) }, 'تبليغ التصحيح بالمؤشر عليه') : null,
-        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'الحالة', 'تاريخ التبليغ', 'رقم طلب التصحيح', 'الرد', 'تاريخ الإغلاق'],
-          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, NC_STATE[s.ncState], s.ncSentAt, s.correctionNo, s.ownerNote, s.ncClosedAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
-      table(['', 'رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'السبب', 'التصحيح المطلوب', 'النوع', 'الحالة', 'التبليغ', 'رقم طلب التصحيح', ''],
+        can('ncNotify') ? h('button', { class: 'btn gold', onclick: () => picks.size ? run(() => act('ncNotify', { ids: [...picks] }), (r) => `تبلّغ ${r.sent}`) : toast('أشّر على الحالات أول', true) }, 'تبليغ عدم المطابقة بالمؤشر عليه') : null,
+        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'الحالة', 'تاريخ التبليغ'],
+          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, NC_STATE[s.ncState], s.ncSentAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
+      table(['', 'رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'السبب', 'التصحيح المطلوب', 'النوع', 'الحالة', 'التبليغ'],
         rows.map((s) => [can('ncNotify') && s.ncState === 'open' ? h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(s.id) : picks.delete(s.id)) }) : '',
-          s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.toCorrect || s.ncDesc, s.errorType, NC_STATE[s.ncState], s.ncSentAt || '', s.correctionNo || '',
-          can('ncRespond') && ['sent', 'open'].includes(s.ncState) ? h('button', { class: 'btn sec', onclick: () => ncRespondDialog(s) }, 'تسجيل رد التصحيح') : '']))));
-}
-function ncRespondDialog(s) {
-  const no = h('input', { name: 'correctionNo', placeholder: 'رقم طلب التصحيح' });
-  const note = h('textarea', { class: 'ar', name: 'ownerNote', placeholder: 'رد مسؤول العملية' });
-  const fixed = h('select', { name: 'corrected' }, h('option', { value: '' }, '—'), h('option', { value: 'yes' }, 'نعم'), h('option', { value: 'no' }, 'لا'));
-  openDialog(`رد على ${s.ncNo} — ${s.caseNo}`, [h('div', { class: 'note' }, s.ncReason, ' — ', s.toCorrect || s.ncDesc || ''), h('div', { class: 'form-grid' }, h('label', {}, 'رقم طلب التصحيح', no), h('label', {}, 'هل تم التعديل؟', fixed)), h('label', {}, 'الرد', note)],
-    [['حفظ', async () => !!(await run(() => act('ncRespond', { id: s.id, correctionNo: no.value, ownerNote: note.value, corrected: fixed.value }), 'انحفظ'))]]);
+          s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.toCorrect || s.ncDesc, s.errorType, NC_STATE[s.ncState], s.ncSentAt || '']))));
 }
 
 // ------------------------------------------------ المراجعة الثانية
@@ -502,7 +494,7 @@ function tabExcellence() {
       h('div', { class: 'row' }, types.map((t) => h('button', { class: 'btn ' + (t === cur ? '' : 'sec'), onclick: () => { S.excType = t; renderTab(); } }, C.RECORD_TYPES[t].name))),
       isExc ? h('div', { class: 'note' }, ({
         incident: 'المقيّم يرصد الحادثة، وتميز العمليات يرفع التقرير. المؤشر: الرفع خلال يوم عمل من الرصد.',
-        ncReport: 'تقارير عدم المطابقة الدورية. التبليغ اليومي لفريق التصحيح من تبويب «عدم المطابقة».',
+        ncReport: 'تقارير عدم المطابقة الدورية. التبليغ اليومي من تبويب «عدم المطابقة».',
         sectionReport: 'تقارير القسم (تقرير العينات وغيره). الأرقام من تبويب «التقارير».',
         challenge: 'تسجيل تحديات العدل ومتابعتها. ما تدخل في مراجعة ولا عينة.',
         inquiry: 'استفسارات الفريق. اللي يتأشر «يضاف للأسئلة الشائعة» يشوفه الكل.',
@@ -760,21 +752,22 @@ function teamCard() {
     h('input', { type: 'checkbox', checked: !!e.evaluates, disabled: !can('employees'), onchange: (ev) => run(() => act('saveEmployee', { emp: { email: e.email, evaluates: ev.target.checked } }), 'انحفظ') }),
     h('input', { type: 'checkbox', checked: e.active !== false, disabled: !can('employees'), onchange: (ev) => run(() => act('saveEmployee', { emp: { email: e.email, active: ev.target.checked } }), 'انحفظ') })]))));
   if (isAdmin) {
-    // أشخاص من أقسام ثانية (التوزيع، فريق التصحيح…)
+    // أشخاص من أقسام ثانية (مثل التوزيع)
     const outside = Object.entries(att.roster).filter(([email]) => !S.view.employees[email]).sort((a, b) => (a[1].nameAr || '').localeCompare(b[1].nameAr || '', 'ar'));
     const who = h('select', {}, h('option', { value: '' }, '— اختر من صفحة الحضور —'), outside.map(([email, e]) => h('option', { value: email }, `${e.nameAr || email} (${e.sheet})`)));
     const role = h('select', {}, Object.entries(C.ROLES).map(([k, t]) => h('option', { value: k, selected: k === 'distributor' }, t)));
     const others = Object.values(users).filter((u) => !S.view.employees[u.id]);
-    parts.push(h('h3', {}, 'صلاحية لشخص من قسم ثاني (مثل التوزيع أو فريق التصحيح)'),
+    parts.push(h('h3', {}, 'صلاحية لشخص من قسم ثاني (مثل التوزيع)'),
       h('div', { class: 'row' }, h('label', {}, 'الشخص', who), h('label', {}, 'الصلاحية', role),
         h('button', { class: 'btn', onclick: () => { if (!who.value) return toast('اختر الشخص', true); run(() => act('saveUser', { u: { id: who.value, name: att.roster[who.value]?.nameAr || '', role: role.value, employeeId: who.value } }), 'انحفظت الصلاحية'); } }, 'إضافة')),
       others.length ? table(['الاسم', 'الإيميل', 'الصلاحية', 'مفعّل؟'], others.map((u) => [u.name || att.roster[u.id]?.nameAr || u.id, u.id, roleSel(u.id, u.role),
         h('input', { type: 'checkbox', checked: u.active !== false, onchange: (ev) => run(() => act('saveUser', { u: { ...u, active: ev.target.checked } }), 'انحفظ') })])) : null);
   }
-  parts.push(h('h3', {}, 'وش يقدر يسوي كل دور'), h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r) ? '✓' : ''))]))));
+  parts.push(h('h3', {}, 'وش يقدر يسوي كل دور'), h('div', { class: 'note' }, 'مساعد القائد مقيّم عادي، وياخذ صلاحيات القائد بس لما يكون «قائد بالنيابة» من «النيابة وقت الإجازة».'),
+    h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r === 'assistant' ? 'evaluator' : r) ? '✓' : ''))]))));
   return h('div', { class: 'card' }, parts);
 }
-const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', ncRespond: 'تسجيل رد التصحيح', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', employees: 'الموظفين', users: 'الحسابات' };
+const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', employees: 'الموظفين', users: 'الحسابات' };
 
 // ------------------------------------------------ السجل
 const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };
