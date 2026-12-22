@@ -1,8 +1,8 @@
 // store.js — يربط الواجهة بالبيانات بطريقتين:
 //  1) وضع الخادم: كل شي يمر على /api والخادم يطبق الصلاحيات.
 //  2) وضع التجربة: بيانات وهمية محفوظة في هذا المتصفح فقط، وتختار الدور من القائمة.
-import * as C from './core.js?v=0.9';
-import { demoDb } from './demo.js?v=0.9';
+import * as C from './core.js?v=0.13';
+import { demoDb } from './demo.js?v=0.13';
 
 const KEY = 'qsampling-demo-v1';
 const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'qsampling' };
@@ -12,10 +12,10 @@ export async function detectMode() {
   if (new URLSearchParams(location.search).has('demo')) return 'demo';
   try { const r = await fetch('api/health', { cache: 'no-store' }); if (r.ok && (await r.json()).ok) return 'server'; } catch { /* لا يوجد خادم */ }
   // الاستضافة مع صفحة الحضور: إذا ملف إعدادات Firebase موجود
-  try { const m = await import('./config.js?v=0.9'); if (m.firebaseConfig?.projectId && !String(m.firebaseConfig.projectId).includes('<')) return 'cloud'; } catch { /* معاينة بدون إعدادات */ }
+  try { const m = await import('./config.js?v=0.13'); if (m.firebaseConfig?.projectId && !String(m.firebaseConfig.projectId).includes('<')) return 'cloud'; } catch { /* معاينة بدون إعدادات */ }
   return 'demo';
 }
-export async function cloudStore() { return (await import('./cloud.js?v=0.9')).cloudStore(); }
+export async function cloudStore() { return (await import('./cloud.js?v=0.13')).cloudStore(); }
 
 export function serverStore() {
   const call = async (method, url, data) => {

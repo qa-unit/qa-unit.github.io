@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.9';
+export const VERSION = '0.13';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -25,6 +25,19 @@ export const DECISIONS = {
 export const DECISION_LIST = [DECISIONS.OK, DECISIONS.NC, DECISIONS.NA, DECISIONS.WAIT];
 export const NA_REASONS = ['إلغاء من النظام', 'إلغاء من العميل', 'بيانات ناقصة', 'تعذّر فتح الطلب تقنياً'];
 export const ERROR_TYPES = ['إجرائي', 'بشري', 'تقني'];
+// 0.11: مرجع «غير مطابق»: نوعه (من خيارين) ورقمه، إلزامي مع غير مطابق
+export const REF_TYPES = ['تعميم', 'تعليمات العمل'];
+// 0.13: الخطأ اللي ما له تعميم ولا تعليمات عمل: المقيّم يكتب «لا يوجد» (والخطأ يكون إجرائي)
+export const NO_REF = 'لا يوجد';
+const fixNoRef = (v) => (/^\s*لا\s*يوجد\s*$/.test(v || '') ? NO_REF : v);
+// يرجع رسالة الخطأ إذا المرجع ناقص، أو '' إذا تمام
+function refProblem(o) {
+  o.refId = fixNoRef(o.refId);
+  if (o.refId === NO_REF) { o.refType = ''; return o.errorType === 'إجرائي' ? '' : 'الخطأ اللي ما له مرجع («لا يوجد») يكون نوعه «إجرائي»'; }
+  if (!REF_TYPES.includes(o.refType)) return 'اختر نوع المرجع (تعميم أو تعليمات العمل)، أو اكتب «لا يوجد» في رقم المرجع إذا ما له مرجع';
+  if (!o.refId) return 'اكتب رقم المرجع، أو «لا يوجد» إذا ما له مرجع';
+  return '';
+}
 export const SEVERITIES = ['Major', 'Minor', 'Obs'];
 // سبب تعديل تقييم من الأرشيف (إلزامي، من القائمة بس)
 // مصادقة القائد على «غير مطابق»: سبب الإرجاع للمقيّم (من القائمة بس)
@@ -77,7 +90,8 @@ export const EVAL_FIELDS = [
   { key: 'ncDesc', label: 'وصف عدم المطابقة' },
   { key: 'errorType', label: 'نوع الخطأ' },
   { key: 'severity', label: 'درجة عدم المطابقة' },
-  { key: 'refId', label: 'رقم المرجع في المكتبة' },
+  { key: 'refType', label: 'نوع المرجع' },
+  { key: 'refId', label: 'رقم المرجع' },
   { key: 'evalOps', label: 'عدد العمليات (المقيّم)' },
   { key: 'toCorrect', label: 'البيانات المراد تصحيحها' },
   { key: 'notes', label: 'الملاحظات والمقترحات' },
@@ -90,10 +104,12 @@ export const RECORD_TYPES = {
   sectionReport: { name: 'تقارير القسم', fields: [['title', 'عنوان التقرير'], ['periodFrom', 'من', 'date'], ['periodTo', 'إلى', 'date'], ['summary', 'الملخص', 'text'], ['sentTo', 'مرفوع لـ'], ['sentAt', 'تاريخ الرفع', 'date']], states: ['مسودة', 'مرفوع'] },
   challenge: { name: 'تحديات العدل', fields: [['caseNo', 'رقم الحالة'], ['date', 'التاريخ', 'date'], ['subject', 'الموضوع', 'text'], ['action', 'الإجراء المتخذ', 'text']], states: ['مفتوح', 'مقفل'] },
   inquiry: { name: 'الاستفسارات', fields: [['question', 'الاستفسار', 'text'], ['caseNo', 'رقم الحالة (إن وجد)'], ['answer', 'الإجابة', 'text'], ['answeredAt', 'تاريخ الإجابة', 'date'], ['faq', 'يضاف للأسئلة الشائعة؟', 'yesno']], states: ['جديد', 'مجاب'] },
+  // 0.12: قائد التقييم يرفع سبب جديد لقائد تميز العمليات، يضيفه للقائمة، والمشرف يوافق (وإذا المشرف بإجازة ينقبل مباشرة)
+  reasonReq: { name: 'طلبات أسباب عدم المطابقة', fields: [['group', 'المجموعة'], ['item', 'البند (السبب)'], ['severity', 'الدرجة'], ['errType', 'نوع الخطأ'], ['note', 'ليش نحتاجه', 'text']], states: ['جديد', 'بانتظار موافقة المشرف', 'معتمد', 'مرفوض'] },
   library: { name: 'المكتبة المرجعية', fields: [['refId', 'رقم المرجع'], ['title', 'العنوان'], ['source', 'المصدر (تعميم، تعليمات عمل…)'], ['issuedAt', 'تاريخ الإصدار', 'date'], ['service', 'الخدمة'], ['note', 'ملاحظات', 'text']], states: ['ساري', 'ملغي'] },
 };
 // اللي يقدر يضيفه أي موظف في الوحدة (الباقي لتميز العمليات)
-const OPEN_RECORDS = ['incident', 'inquiry'];
+const OPEN_RECORDS = ['incident', 'inquiry', 'reasonReq'];
 
 // ---------------------------------------------------------------- الإعدادات الافتراضية
 export function defaultSettings() {
@@ -105,6 +121,7 @@ export function defaultSettings() {
     holdMinDays: 3,            // المعلق أكثر من كذا يوم يدخل العينة
     maxPerYear: 2,             // أقصى عدد مرات يدخل فيها الطلب العينة بالسنة
     pendingDocDays: 2,         // مهلة «بانتظار مستند» (أيام عمل)
+    inquiryDays: 2,            // مهلة رد دعم الإجراءات على استفسار الاعتراض (للقياس)
     reviewLeaderPct: 10,       // المراجعة الثانية: القائد
     reviewSupervisorPct: 5,    // المراجعة الثانية: المشرف
     statusGreen: 100, statusYellow: 90,
@@ -174,6 +191,23 @@ export function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z'
 
 const norm = (s) => String(s ?? '').replace(/[\u00a0\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
 const normKey = (s) => norm(s).toLowerCase();
+// الحقول اللي تنحفظ من تقييم المقيّم الأصلي لما تختلف المراجعة الثانية
+const ORIG_KEYS = ['decision', 'naReason', 'ncReason', 'ncDesc', 'errorType', 'severity', 'refType', 'refId', 'ncState', 'ncNo', 'ncConfirm', 'counted'];
+// لما يتغير القرار بالمراجعة الثانية: غير مطابق يفتح (المراجع قائد أو مشرف فما يحتاج مصادقة)، وغيره يلغي المفتوح
+function applyNc(db, T, s, row, decision) {
+  if (decision === DECISIONS.NC) { row.ncConfirm = 'confirmed'; row.ncConfirmDue = ''; if (!s.ncState || s.ncState === 'cancelled') { row.ncState = 'open'; row.ncNo = s.ncNo || nextNcNo(db, T); } }
+  else { if (s.ncState === 'open') row.ncState = 'cancelled'; if (['pending', 'returned'].includes(s.ncConfirm)) { row.ncConfirm = ''; row.ncConfirmDue = ''; } }
+  row.counted = true;
+}
+// حالة رد المقيّم: pending ينتظر، agree موافق، object يعترض، auto ما رد بالمهلة = موافق
+// المشرف بإجازة = فيه أحد مشرف بالنيابة اليوم
+export function supervisorAway(db, day = todayRiyadh()) { return Object.values(db.users || {}).some((u) => u.actingRole === 'supervisor' && isActing(u, day)); }
+const catKeyC = (c) => `${c.group} — ${c.item}`;
+export function replyState(s, today = todayRiyadh()) {
+  if (!s.reviewReply) return '';
+  if (s.reviewReply === 'pending' && s.reviewReplyDue && today > s.reviewReplyDue) return 'auto';
+  return s.reviewReply;
+}
 
 // يحوّل أي تاريخ (نص أو رقم Excel) إلى YYYY-MM-DD
 export function toYmd(v) {
@@ -245,6 +279,14 @@ export const CAN = {
   ncNotify: ['admin', 'supervisor', 'excellence', 'excLead', 'leader'],
   reviewDraw: ['admin', 'supervisor', 'leader'],
   review: ['admin', 'supervisor', 'leader'],
+  // 0.11 مسار الاعتراض: تميز يرفع استفسار لدعم الإجراءات، والمشرف مع قائد التقييم يحسمون
+  disputeInquiry: ['admin', 'supervisor', 'excellence', 'excLead'],
+  disputeDecide: ['admin', 'supervisor', 'leader'],
+  // 0.12: قائد تميز العمليات يضيف السبب المرفوع، والمشرف يوافق عليه
+  addReason: ['admin', 'supervisor', 'excLead'],
+  approveReason: ['admin', 'supervisor'],
+  // 0.12: المشرف يحدد من يغطيه وقت إجازته (قائد التقييم أو قائد تميز العمليات)
+  setCover: ['admin', 'supervisor'],
   excellence: ['admin', 'supervisor', 'excellence', 'excLead'],
   recordCreate: ['admin', 'supervisor', 'excellence', 'excLead', 'leader', 'evaluator'],
   settings: ['admin'],
@@ -373,13 +415,18 @@ export const ACTIONS = {
       .map((p) => ({ p, since: p.holdSinceYmd || p.createdAtYmd || date }))
       .filter((x) => daysBetween(x.since, date) > st.holdMinDays)
       .sort((a, b) => a.since.localeCompare(b.since));
-    for (const h of holds) { if (picked.length >= N) break; take(h.p, SAMPLE_TYPES.HOLD, h.p.service); }
+    // لو فيه مختصين معلقة: ما ينسحب من المعلقة أكثر من حصة المختصين الحاضرين، والباقي عشوائي لباقي الفريق
+    const holdTeam = Object.values(db.employees).filter((e) => e.holdSpec && e.active !== false);
+    const holdCap = holdTeam.length ? Math.min(N, evIds.filter((id) => db.employees[id]?.holdSpec).length * st.perEvaluator) : N;
+    for (const h of holds) { if (picked.length >= holdCap) break; take(h.p, SAMPLE_TYPES.HOLD, h.p.service); }
     const holdCount = picked.length;
     const rest = N - holdCount;
 
     // 2) الانتقائية الموجهة (من المخزون الانتقائي) و 3) العشوائية بالأوزان
     const directedPool = shuffle(avail.filter((p) => p.kind === 'directed' && !p.isHold), rnd);
-    const directedTarget = directedPool.length ? Math.round(rest * (100 - st.randomShare) / 100) : 0;
+    const dirTeam = Object.values(db.employees).filter((e) => e.dirSpec && e.active !== false);
+    const dirCap = dirTeam.length ? evIds.filter((id) => db.employees[id]?.dirSpec).length * st.perEvaluator : Infinity;
+    const directedTarget = directedPool.length ? Math.min(dirCap, Math.round(rest * (100 - st.randomShare) / 100)) : 0;
     let randomTarget = rest - directedTarget;
     const general = avail.filter((p) => p.kind !== 'directed' && !p.isHold);
     const cells = st.weights.filter((w) => w.pct > 0).map((w) => ({
@@ -511,7 +558,37 @@ export const ACTIONS = {
       }
       return got;
     };
-    const mainGot = give(main, ev); give(res, ev);
+    // المختصين (0.10): المعلقة تروح لمختصين المعلقة الحاضرين، والانتقائية (اللي ما تحدد لها أسماء) لمختصين الموجهة.
+    // كل واحد ما يتعدى حصته من اليوم، والباقي يكمل حصته من العشوائية. لو ما فيه مختص حاضر تنتظر بدون توزيع.
+    const emps = Object.values(db.employees);
+    const holdOn = emps.some((e) => e.holdSpec && e.active !== false); const dirOn = emps.some((e) => e.dirSpec && e.active !== false);
+    const isH = (s) => holdOn && s.sampleType === SAMPLE_TYPES.HOLD;
+    const isD = (s) => dirOn && s.sampleType === SAMPLE_TYPES.DIRECTED;
+    // الحصة من كامل السحب (لو توزيع ثاني بعد إضافة مختص، نحسب اللي أخذه كل واحد من قبل)
+    const before = Object.values(db.samples).filter((s) => s.drawId === drawId && s.evaluatorId && s.sampleType !== SAMPLE_TYPES.RESERVE);
+    const quota = share(main.length + before.length, ev); const used = Object.fromEntries(ev.map((id) => [id, 0]));
+    for (const s of before) if (used[s.evaluatorId] !== undefined) used[s.evaluatorId]++;
+    const mainGot = Object.fromEntries(ev.map((id) => [id, 0]));
+    const fill = (arr, people, noCap = false) => {
+      const left = []; let i = 0;
+      const sorted = [...arr].sort((a, b) => (a.sampleType === b.sampleType ? a.service.localeCompare(b.service) : a.sampleType === SAMPLE_TYPES.HOLD ? -1 : 1));
+      for (const s of sorted) {
+        let pick = null;
+        for (let k = 0; k < people.length; k++) { const id = people[(i + k) % people.length]; if (noCap || used[id] < quota[id]) { pick = id; i = (i + k + 1) % people.length; break; } }
+        if (!pick) { left.push(s); continue; }
+        used[pick]++; mainGot[pick]++;
+        T.put('samples', { ...s, evaluatorId: pick, evaluatorName: db.employees[pick].name, assignedAt: nowIso(), status: 'assigned' });
+      }
+      return left;
+    };
+    const holdSp = ev.filter((id) => db.employees[id].holdSpec); const dirSp = ev.filter((id) => db.employees[id].dirSpec);
+    const heldBack = { hold: 0, directed: 0 };
+    // توزيع ثاني لنفس السحب (الباقي ينتظر مختص): يروح للمختص الحاضر حتى لو تعدى حصته، لأن الباقين أخذوا حصصهم
+    const again = before.length > 0;
+    heldBack.hold = fill(main.filter(isH), holdSp, again).length;
+    heldBack.directed = fill(main.filter((s) => isD(s) && !isH(s)), dirSp, again).length;
+    fill(main.filter((s) => !isH(s) && !isD(s)), ev);
+    give(res, ev);
     const dirNotes = [];
     for (const k of Object.keys(dirMap)) {
       const arr = dirList.filter((s) => dirKey(s) === k); if (!arr.length) continue;
@@ -519,8 +596,9 @@ export const ACTIONS = {
       for (const [id, n] of Object.entries(got)) mainGot[id] = (mainGot[id] || 0) + n;
       dirNotes.push(`${k === '*' ? 'الانتقائية' : k} (${arr.length}) لـ ${dirMap[k].map((id) => db.employees[id].name).join('، ')}`);
     }
-    T.log('assign', `توزيع السحب على ${ev.length} مقيّم${dirNotes.length ? '، و' + dirNotes.join('، و') : ''}`, { drawId });
-    return { changes: T.changes, result: mainGot };
+    const waitNote = [heldBack.hold && `${heldBack.hold} معلقة تنتظر مختص`, heldBack.directed && `${heldBack.directed} انتقائية تنتظر مختص`].filter(Boolean);
+    T.log('assign', `توزيع السحب على ${ev.length} مقيّم${dirNotes.length ? '، و' + dirNotes.join('، و') : ''}${waitNote.length ? ' (' + waitNote.join('، ') + ')' : ''}`, { drawId });
+    return { changes: T.changes, result: { ...mainGot, _heldBack: heldBack } };
   },
 
   // المقيّم يعبّي الأعمدة الخضراء. الحفظ = أرشفة مباشرة
@@ -539,8 +617,9 @@ export const ACTIONS = {
     if (d.decision === DECISIONS.NC) {
       if (!d.ncReason) throw new Error('غير مطابق يحتاج سبب عدم المطابقة');
       if (!ERROR_TYPES.includes(d.errorType)) throw new Error('اختر نوع الخطأ (إجرائي، بشري، تقني)');
+      { const p = refProblem(d); if (p) throw new Error(p); }
       if (!d.toCorrect && !d.ncDesc) throw new Error('اكتب وصف عدم المطابقة أو البيانات المراد تصحيحها');
-    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refId = ''; }
+    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; }
     if (d.decision === DECISIONS.NA) {
       if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة');
       const done = /complete|approved|مكتمل/i.test(s.snStatus || '');
@@ -565,7 +644,10 @@ export const ACTIONS = {
       if (d.decision !== DECISIONS.NC && ['pending', 'returned'].includes(s.ncConfirm)) { row.ncConfirm = ''; row.ncConfirmDue = ''; }
     }
     T.put('samples', row);
-    T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}`, { sampleId: id, before: prev, after: { decision: d.decision } });
+    const refNote = d.decision === DECISIONS.NC ? ` (المرجع: ${d.refType} ${d.refId})` : '';
+    const refBefore = s.refType || s.refId ? { refType: s.refType || '', refId: s.refId || '' } : {};
+    const refAfter = d.decision === DECISIONS.NC ? { refType: d.refType, refId: d.refId } : {};
+    T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}${refNote}`, { sampleId: id, before: { ...prev, ...refBefore }, after: { decision: d.decision, ...refAfter } });
     return { changes: T.changes, result: row };
   },
 
@@ -623,6 +705,9 @@ export const ACTIONS = {
     const row = { ...s };
     for (const k of allowed) if (data[k] !== undefined && norm(data[k]) !== (s[k] ?? '')) { before[k] = s[k] ?? ''; after[k] = norm(data[k]); row[k] = after[k]; }
     if (!Object.keys(after).length) return { changes: [], result: s };
+    if (row.decision === DECISIONS.NC && ['decision', 'refType', 'refId', 'errorType'].some((k) => k in after)) {
+      const p = refProblem(row); if (p) throw new Error(p);
+    }
     if (after.decision === DECISIONS.NC && !s.ncState) { row.ncState = 'open'; row.ncNo = nextNcNo(db, T); }
     T.put('samples', row); const lbl = (k) => [...SN_FIELDS, ...EVAL_FIELDS].find((f) => f.key === k)?.label || ({ service: 'الخدمة', channel: 'القناة', sampleName: 'اسم العينة' })[k] || k;
     T.log('edit', `تعديل ${s.caseNo} (${reason}): ${Object.keys(after).map(lbl).join('، ')}`, { sampleId: id, reason, before, after });
@@ -665,18 +750,92 @@ export const ACTIONS = {
     T.log('review', `سحب المراجعة الثانية لتقييمات ${day}: قائد ${nL}، مشرف ${nS} من ${done.length}`);
     return { changes: T.changes, result: { day, total: done.length, leader: nL, supervisor: nS } };
   },
-  reviewSave(db, user, { id, decision, note = '' }) {
+  // المراجع يقيّم بنفسه. إذا اختلف: قراره يصير النهائي (إلا إذا انقلب في المعايرة)، وتقييم المقيّم الأصلي محفوظ،
+  // والمقيّم يوصله إشعار ويرد خلال يوم عمل (موافق أو أعترض بسبب). ما رد = موافق
+  reviewSave(db, user, { id, decision, note = '', data = {} }) {
     need(user, 'review');
     const r = db.reviews[id]; if (!r) throw new Error('غير موجود');
+    if (r.state === 'done') throw new Error('هذي انراجعت من قبل');
     if (r.level === 'supervisor' && !['supervisor', 'admin'].includes(user.role)) throw new Error('هذي من حصة المشرف');
-    if (!DECISION_LIST.includes(decision)) throw new Error('اختر قرارك');
+    if (![DECISIONS.OK, DECISIONS.NC, DECISIONS.NA].includes(decision)) throw new Error('اختر قرارك');
+    const d = { ncReason: norm(data.ncReason), errorType: norm(data.errorType), severity: norm(data.severity), refType: norm(data.refType), refId: norm(data.refId), naReason: norm(data.naReason) };
+    if (decision === DECISIONS.NC) {
+      if (!d.ncReason) throw new Error('اختر سبب عدم المطابقة');
+      if (!ERROR_TYPES.includes(d.errorType)) throw new Error('اختر نوع الخطأ (إجرائي، بشري، تقني)');
+      { const p = refProblem(d); if (p) throw new Error(p); }
+    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; }
+    if (decision === DECISIONS.NA) { if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة'); } else d.naReason = '';
     const T = tx(db, user);
     const ag = decision === r.originalDecision;
-    T.put('reviews', { ...r, state: 'done', reviewerId: user.id, reviewerName: user.name, decision, agree: !!ag, note: norm(note), doneAt: nowIso() });
+    const today = todayRiyadh();
+    T.put('reviews', { ...r, state: 'done', reviewerId: user.id, reviewerName: user.name, decision, ...d, agree: !!ag, note: norm(note), doneAt: nowIso() });
     const s = db.samples[r.sampleId];
-    if (s) T.put('samples', { ...s, locked: false, reviewAgree: !!ag, reviewDecision: decision });
-    T.log('review', `${r.caseNo}: مراجعة ثانية (${r.level === 'leader' ? 'القائد' : 'المشرف'}) ${ag ? 'متفق' : 'غير متفق'} (${decision})`, { reviewId: id, sampleId: r.sampleId });
+    if (s && ag) T.put('samples', { ...s, locked: false, reviewAgree: true, reviewDecision: decision });
+    if (s && !ag) {
+      const orig = {}; for (const k of ORIG_KEYS) orig[k] = s[k] ?? '';
+      const row = { ...s, locked: false, reviewAgree: false, reviewDecision: decision, reviewLevel: r.level, reviewId: id, reviewNote: norm(note), reviewAt: today,
+        evalOriginal: orig, reviewFields: { ...d }, decision, ...d, reviewReply: 'pending', reviewReplyDue: addWorkDays(today, 1), reviewReplyReason: '', reviewReplyAt: '' };
+      row.reviewReplyByMs = Date.parse(row.reviewReplyDue + 'T23:59:59+03:00');
+      applyNc(db, T, s, row, decision);
+      T.put('samples', row);
+    }
+    T.log('review', `${r.caseNo}: مراجعة ثانية (${r.level === 'leader' ? 'القائد' : 'المشرف'}) ${ag ? 'متفق' : 'غير متفق'} (${decision}${decision === DECISIONS.NC ? ' — المرجع: ' + d.refType + ' ' + d.refId : ''})${ag ? '' : '. القرار صار قرار المراجع، وتقييم المقيّم الأصلي محفوظ، وراح له إشعار'}`,
+      { reviewId: id, sampleId: r.sampleId, ...(ag || !s ? {} : { before: { decision: s.decision || '', refType: s.refType || '', refId: s.refId || '' }, after: { decision, refType: d.refType, refId: d.refId } }) });
     return { changes: T.changes, result: { agree: !!ag } };
+  },
+  // المقيّم يرد على نتيجة المراجعة الثانية خلال يوم عمل
+  replyReview(db, user, { id, agree, reason = '' }) {
+    const s = db.samples[id]; if (!s) throw new Error('الطلب غير موجود');
+    if (!(user.employeeId && s.evaluatorId === user.employeeId)) throw new Error('هذا مو تقييمك');
+    if (s.reviewReply !== 'pending') throw new Error('ما فيه شي ينتظر ردك');
+    if (todayRiyadh() > s.reviewReplyDue) throw new Error('انتهت مهلة الرد، وانحسبت موافقة');
+    const why = norm(reason);
+    if (!agree && !why) throw new Error('اكتب سبب الاعتراض');
+    const T = tx(db, user);
+    T.put('samples', { ...s, reviewReply: agree ? 'agree' : 'object', reviewReplyReason: agree ? '' : why, reviewReplyAt: nowIso() });
+    T.log('review', `${s.caseNo}: رد المقيّم على المراجعة الثانية: ${agree ? 'موافق' : 'يعترض — ' + why}`, { sampleId: id });
+    return { changes: T.changes, result: { agree: !!agree } };
+  },
+  // خلاف في تفسير الإجراء: تميز العمليات يرفع استفسار لدعم الإجراءات، والطلب «بانتظار اكتمال المستند» بمهلة يومين (للقياس)، وما ينحسب على المقيّم
+  disputeInquiry(db, user, { id, question = '' }) {
+    need(user, 'disputeInquiry');
+    const s = db.samples[id]; if (!s || s.reviewReply !== 'object' || s.disputeOutcome) throw new Error('الطلب مو عليه اعتراض مفتوح');
+    if (s.disputeInquiry === 'open') throw new Error('الاستفسار مرفوع من قبل');
+    const q = norm(question); if (!q) throw new Error('اكتب الاستفسار');
+    const T = tx(db, user); const today = todayRiyadh();
+    const rec = { id: uid(), type: 'inquiry', at: nowIso(), by: user.id, byName: user.name, state: 'جديد', caseNo: s.caseNo, question: q, sentTo: 'دعم الإجراءات', updatedAt: nowIso(), updatedBy: user.id };
+    T.put('records', rec);
+    T.put('samples', { ...s, disputeInquiry: 'open', inquirySince: today, inquiryDue: addWorkDays(today, db.settings.inquiryDays || 2), inquiryRecordId: rec.id });
+    T.log('review', `${s.caseNo}: خلاف في تفسير الإجراء، انرفع استفسار لدعم الإجراءات. الطلب «بانتظار اكتمال المستند»`, { sampleId: id, recordId: rec.id });
+    return { changes: T.changes, result: rec };
+  },
+  // قرار جلسة المعايرة: المشرف مع قائد التقييم (وإذا المراجع هو القائد، المشرف يحسم)
+  decideDispute(db, user, { id, outcome, note = '', faq = false }) {
+    need(user, 'disputeDecide');
+    const s = db.samples[id]; if (!s || s.reviewReply !== 'object' || s.disputeOutcome) throw new Error('الطلب مو عليه اعتراض مفتوح');
+    if (user.role === 'leader' && s.reviewLevel === 'leader') throw new Error('المراجع هنا القائد، فالمشرف هو اللي يحسم');
+    if (!['reviewer', 'evaluator'].includes(outcome)) throw new Error('اختر النتيجة');
+    const why = norm(note); if (!why) throw new Error('اكتب نتيجة الجلسة وسببها');
+    const T = tx(db, user); const today = todayRiyadh();
+    let row = { ...s, disputeOutcome: outcome, disputeNote: why, disputeAt: today, disputeBy: user.name };
+    if (s.disputeInquiry === 'open') { row.disputeInquiry = 'answered'; row.inquiryAnsweredAt = today; row.inquiryLate = today > s.inquiryDue; }
+    if (outcome === 'evaluator' && s.evalOriginal) {
+      const o = s.evalOriginal;
+      for (const k of ORIG_KEYS) row[k] = o[k] ?? '';
+      if (o.decision === DECISIONS.NC && (!o.ncState || o.ncState === 'cancelled')) { row.ncState = 'open'; row.ncNo = o.ncNo || s.ncNo || nextNcNo(db, T); row.ncConfirm = 'confirmed'; }
+      if (o.decision !== DECISIONS.NC && s.ncState === 'open') row.ncState = 'cancelled';
+      row.reviewAgree = true;
+    }
+    T.put('samples', row);
+    const rv = s.reviewId && db.reviews[s.reviewId];
+    if (rv) T.put('reviews', { ...rv, finalAgree: outcome === 'evaluator', disputeOutcome: outcome, disputeNote: why });
+    const ownRec = user.role === 'leader';
+    const linked = s.inquiryRecordId && db.records[s.inquiryRecordId];
+    if (linked && !ownRec) T.put('records', { ...linked, answer: why, answeredAt: today, answeredBy: user.name, state: 'مجاب', faq: faq ? 'نعم' : (linked.faq || 'لا'), updatedAt: nowIso(), updatedBy: user.id });
+    else if (faq) T.put('records', { id: uid(), type: 'inquiry', at: nowIso(), by: user.id, byName: user.name, state: 'جديد', caseNo: s.caseNo, question: `نتيجة اعتراض على المراجعة الثانية: ${s.caseNo}`, answer: why, faq: 'نعم', updatedAt: nowIso(), updatedBy: user.id });
+    const who = outcome === 'evaluator' ? 'الحق مع المقيّم، ورجع قراره الأصلي' : 'قرار المراجع ثابت';
+    T.log('review', `${s.caseNo}: قرار جلسة المعايرة: ${who} — ${why}${faq ? ' (ينضاف للأسئلة الشائعة)' : ''}`, { sampleId: id, before: { decision: s.decision || '' }, after: { decision: row.decision || '' } });
+    return { changes: T.changes, result: row };
   },
 
   // سجلات تميز العمليات: المقيّم والقائد يرصدون حادثة أو يرسلون استفسار، وتميز العمليات يكمل
@@ -686,6 +845,7 @@ export const ACTIONS = {
     const prev = rec.id ? db.records[rec.id] : null;
     if (!isExc) {
       if (!can(user, 'recordCreate') || !OPEN_RECORDS.includes(type)) throw new Error('هذا لفريق تميز العمليات');
+      if (type === 'reasonReq' && user.role !== 'leader') throw new Error('طلب سبب جديد يرفعه قائد التقييم');
       if (prev && prev.by !== user.id) throw new Error('تقدر تعدل اللي أضفته أنت بس');
       if (prev && prev.state !== def.states[0]) throw new Error('انقفل التعديل بعد ما اشتغل عليه تميز العمليات');
     }
@@ -698,12 +858,51 @@ export const ACTIONS = {
     if (type === 'inquiry' && row.answer && row.state === def.states[0] && isExc) { row.state = 'مجاب'; row.answeredAt ||= todayRiyadh(); row.answeredBy = user.name; }
     if (type === 'library' && !row.refId) throw new Error('رقم المرجع مطلوب');
     if (type === 'inquiry' && !row.question) throw new Error('اكتب الاستفسار');
+    if (type === 'reasonReq') {
+      if (!row.group || !row.item) throw new Error('اكتب المجموعة والبند');
+      if (row.severity && !SEVERITIES.includes(row.severity)) throw new Error('الدرجة من القائمة');
+      if (row.errType && !ERROR_TYPES.includes(row.errType)) throw new Error('نوع الخطأ من القائمة');
+      if (!prev && (db.lists?.categories || []).some((c) => catKeyC(c) === catKeyC(row))) throw new Error('هذا البند موجود في القائمة من قبل');
+      if (isExc && rec.state && rec.state !== (prev?.state || def.states[0])) throw new Error('حالة الطلب تتغير من «إضافة للقائمة» وموافقة المشرف بس');
+      if (prev) row.state = prev.state;
+    }
     row.updatedAt = nowIso(); row.updatedBy = user.id;
     T.put('records', row);
     T.log('excellence', `${def.name}: ${prev ? 'تحديث' : 'إضافة'} ${row.caseNo || row.refId || row.title || row.question?.slice(0, 40) || ''} (${row.state})`, { recordId: row.id });
     return { changes: T.changes, result: row };
   },
 
+  // قائد تميز العمليات يضيف السبب اللي رفعه قائد التقييم: ينتظر موافقة المشرف، وإذا المشرف بإجازة ينقبل مباشرة
+  addReason(db, user, { recordId }) {
+    need(user, 'addReason');
+    const r = db.records?.[recordId]; if (!r || r.type !== 'reasonReq') throw new Error('الطلب غير موجود');
+    if (r.state !== 'جديد') throw new Error('هذا الطلب انضاف من قبل');
+    const cats = db.lists?.categories || [];
+    if (cats.some((c) => catKeyC(c) === catKeyC(r))) throw new Error('هذا البند موجود في القائمة من قبل');
+    const T = tx(db, user);
+    const direct = can(user, 'approveReason') || supervisorAway(db);
+    const cat = { group: r.group, item: r.item, severity: SEVERITIES.includes(r.severity) ? r.severity : '', type: ERROR_TYPES.includes(r.errType) ? r.errType : '', active: true, reqId: r.id, addedBy: user.id };
+    if (!direct) cat.pending = true; else if (!can(user, 'approveReason')) cat.autoApproved = true;
+    T.setDoc('lists', { ...(db.lists || {}), categories: [...cats, cat] });
+    const state = direct ? 'معتمد' : 'بانتظار موافقة المشرف';
+    T.put('records', { ...r, state, addedAt: todayRiyadh(), addedByName: user.name, ...(direct && !can(user, 'approveReason') ? { approvedNote: 'المشرف بإجازة: انقبل مباشرة' } : {}), updatedAt: nowIso(), updatedBy: user.id });
+    T.log('settings', `سبب عدم مطابقة جديد «${catKeyC(cat)}» (طلب ${r.byName || r.by}): ${direct ? (can(user, 'approveReason') ? 'انضاف' : 'انضاف مباشرة لأن المشرف بإجازة') : 'انضاف وينتظر موافقة المشرف'}`, { recordId: r.id, after: { [catKeyC(cat)]: state } });
+    return { changes: T.changes, result: { state } };
+  },
+  // المشرف يوافق على البند الجديد أو يرفضه (يتشال من القائمة)
+  approveReason(db, user, { key, approve, note = '' }) {
+    need(user, 'approveReason');
+    const cats = db.lists?.categories || []; const c = cats.find((x) => catKeyC(x) === key);
+    if (!c || !c.pending) throw new Error('البند مو بانتظار موافقة');
+    if (!approve && !norm(note)) throw new Error('اكتب سبب الرفض');
+    const T = tx(db, user);
+    const list = approve ? cats.map((x) => (x === c ? (({ pending, ...rest }) => ({ ...rest, approvedBy: user.id }))(x) : x)) : cats.filter((x) => x !== c);
+    T.setDoc('lists', { ...(db.lists || {}), categories: list });
+    const r = c.reqId && db.records?.[c.reqId];
+    if (r) T.put('records', { ...r, state: approve ? 'معتمد' : 'مرفوض', approvedByName: user.name, rejectNote: approve ? '' : norm(note), updatedAt: nowIso(), updatedBy: user.id });
+    T.log('settings', `سبب عدم المطابقة «${key}»: ${approve ? 'وافق المشرف' : 'رفضه المشرف — ' + norm(note)}`, { before: { [key]: 'بانتظار موافقة المشرف' }, after: { [key]: approve ? 'معتمد' : 'مرفوض' } });
+    return { changes: T.changes, result: { approve: !!approve } };
+  },
   saveSettings(db, user, { settings }) {
     need(user, 'settings');
     const T = tx(db, user);
@@ -718,7 +917,18 @@ export const ACTIONS = {
   saveLists(db, user, { lists }) {
     // قائمة أسباب عدم المطابقة: رئيس الوحدة والمشرف وقائد تميز العمليات. باقي القوائم: رئيس الوحدة
     need(user, Object.keys(lists || {}).every((k) => k === 'categories') ? 'editReasons' : 'settings');
-    const T = tx(db, user); const prevL = db.lists || {}; T.setDoc('lists', { ...prevL, ...lists });
+    const T = tx(db, user); const prevL = db.lists || {};
+    if (lists.categories && !can(user, 'approveReason')) {
+      // قائد تميز العمليات: البند الجديد ينتظر موافقة المشرف (إلا إذا المشرف بإجازة)، وما يقدر يعتمد بند معلق
+      const away = supervisorAway(db); const old = new Map((prevL.categories || []).map((c) => [catKeyC(c), c]));
+      lists = { ...lists, categories: lists.categories.map((c) => {
+        const o = old.get(catKeyC(c)); const x = { ...c };
+        if (!o) { if (away) { delete x.pending; x.autoApproved = true; } else { x.pending = true; x.addedBy = user.id; } }
+        else if (o.pending) x.pending = true; else delete x.pending;
+        return x;
+      }) };
+    }
+    T.setDoc('lists', { ...prevL, ...lists });
     // في السجل: وش انضاف ووش انحذف ووش تغير في قائمة أسباب عدم المطابقة
     if (lists.categories) {
       const key = (c) => `${c.group} — ${c.item}`; const show = (c) => `${key(c)} (${c.severity || '—'}، ${c.type || '—'}${c.active === false ? '، موقوف' : ''})`;
@@ -759,7 +969,11 @@ export const ACTIONS = {
   saveEmployee(db, user, { emp }) {
     need(user, 'employees');
     const T = tx(db, user); const id = normKey(emp.email || emp.id); if (!id) throw new Error('الإيميل مطلوب');
-    const prevE = db.employees[id] || {}; T.put('employees', { ...prevE, ...emp, id, email: id }); T.log('employees', `حفظ موظف ${prevE.name || id}`, { before: { evaluates: prevE.evaluates ? 'نعم' : 'لا', active: prevE.active !== false ? 'نعم' : 'لا' }, after: { evaluates: (emp.evaluates ?? prevE.evaluates) ? 'نعم' : 'لا', active: (emp.active ?? prevE.active) !== false ? 'نعم' : 'لا' } });
+    const prevE = db.employees[id] || {}; T.put('employees', { ...prevE, ...emp, id, email: id });
+    const yn = (v) => (v ? 'نعم' : 'لا'); const nx = { ...prevE, ...emp };
+    T.log('employees', `حفظ موظف ${prevE.name || id}`, {
+      before: { evaluates: yn(prevE.evaluates), active: yn(prevE.active !== false), holdSpec: yn(prevE.holdSpec), dirSpec: yn(prevE.dirSpec) },
+      after: { evaluates: yn(nx.evaluates), active: yn(nx.active !== false), holdSpec: yn(nx.holdSpec), dirSpec: yn(nx.dirSpec) } });
     return { changes: T.changes, result: db.employees[id] };
   },
   // أنواع العينة الانتقائية: فريق التوزيع يضيف نوع جديد (حملة، نوع خطأ نركز عليه…)
@@ -777,8 +991,13 @@ export const ACTIONS = {
   },
   // النيابة: الأدمن يحدد مين ينوب عن القائد أو المشرف وقت إجازته
   setActing(db, user, { id, actingRole = '', from = '', until = '' }) {
-    need(user, 'users');
     const key = normKey(id); const prev = db.users[key];
+    if (!can(user, 'users')) {
+      // المشرف يحدد من يغطيه وقت إجازته: قائد التقييم أو قائد تميز العمليات بس
+      need(user, 'setCover');
+      if (!prev || !['leader', 'excLead'].includes(prev.role) || key === user.id) throw new Error('اللي يغطيك يكون قائد التقييم أو قائد تميز العمليات');
+      if (actingRole ? actingRole !== 'supervisor' : prev.actingRole !== 'supervisor') throw new Error('تقدر تحدد من يغطيك كمشرف بس');
+    }
     if (!prev) throw new Error('هذا الشخص ما له صلاحية في الصفحة. أعطه صلاحية أول');
     const T = tx(db, user);
     const name = prev.name || db.employees[key]?.name || key;
@@ -847,7 +1066,7 @@ export function viewFor(db, user) {
   const pool = can(user, 'importPool') ? db.pool : {};
   return {
     me: user, settings: db.settings, lists: db.lists, employees: db.employees, presence: db.presence, dtypes: db.dtypes || [],
-    users: can(user, 'users') ? db.users : {}, samples, reviews, records, pool, batches: can(user, 'importPool') ? db.batches : {}, logs,
+    users: can(user, 'users') ? db.users : can(user, 'setCover') ? Object.fromEntries(Object.entries(db.users).filter(([, u]) => ['leader', 'excLead'].includes(u.role))) : {}, samples, reviews, records, pool, batches: can(user, 'importPool') ? db.batches : {}, logs,
   };
 }
 // الفرق بين القيم قبل وبعد (للسجل)
@@ -871,13 +1090,14 @@ export function report(view, { from, to, kind = '' }) {
   const kindOk = (s) => !kind || (kind === 'hold' ? s.sampleType === SAMPLE_TYPES.HOLD : s.sampleType !== SAMPLE_TYPES.HOLD);
   const S = Object.values(view.samples).filter((s) => !s.blind && kindOk(s));
   const evald = S.filter((s) => s.status === 'evaluated' && inRange(s.closedDate) && s.counted !== false && s.ncConfirm !== 'pending');
-  const byEval = {}; const bySvc = {}; const byReason = {}; const byType = {}; const byDay = {};
+  const byEval = {}; const bySvc = {}; const byReason = {}; const byType = {}; const byDay = {}; let noRef = 0;
   for (const s of evald) {
     const e = (byEval[s.evaluatorName || s.evaluatorId || '—'] ||= { done: 0, ok: 0, nc: 0, na: 0, days: new Set() });
     e.done++; e.days.add(s.closedDate);
     if (s.decision === DECISIONS.OK) e.ok++; if (s.decision === DECISIONS.NC) e.nc++; if (s.decision === DECISIONS.NA) e.na++;
     const k = s.service + (s.channel ? ' - ' + s.channel : '');
     const v = (bySvc[k] ||= { done: 0, ok: 0, nc: 0 }); v.done++; if (s.decision === DECISIONS.OK) v.ok++; if (s.decision === DECISIONS.NC) v.nc++;
+    if (s.decision === DECISIONS.NC && s.refId === NO_REF) noRef++;
     if (s.decision === DECISIONS.NC) { byReason[s.ncReason || '—'] = (byReason[s.ncReason || '—'] || 0) + 1; byType[s.errorType || '—'] = (byType[s.errorType || '—'] || 0) + 1; }
     byDay[s.closedDate] = (byDay[s.closedDate] || 0) + 1;
   }
@@ -890,15 +1110,23 @@ export function report(view, { from, to, kind = '' }) {
   const ncs = S.filter((s) => s.ncState && s.ncState !== 'cancelled' && inRange(s.closedDate));
   const notifyDays = ncs.filter((s) => s.ncSentAt).map((s) => daysBetween(s.closedDate, s.ncSentAt));
   const holdsOpen = S.filter((s) => s.sampleType === SAMPLE_TYPES.HOLD && s.status !== 'evaluated').length;
-  const reviews = Object.values(view.reviews).filter((r) => r.state === 'done' && inRange(r.forDate));
+  // قياس جودة المقيّم: الخلاف ينحسب عليه إلا إذا انقلب لصالحه في المعايرة، واللي راح استفسار لدعم الإجراءات ما ينحسب
+  const allRev = Object.values(view.reviews).filter((r) => r.state === 'done' && inRange(r.forDate));
+  const inq = (r) => view.samples[r.sampleId]?.inquirySince;
+  const reviews = allRev.filter((r) => !inq(r));
+  const okRev = (r) => r.agree || r.finalAgree;
+  const disp = S.filter((s) => s.reviewReply && inRange(s.reviewAt));
   return {
-    from, to, evaluated: evald.length, conformRate: conform, evaluators,
+    from, to, evaluated: evald.length, conformRate: conform, evaluators, noRef,
     byService: Object.entries(bySvc).map(([k, v]) => ({ k, ...v, rate: v.done ? Math.round((v.ok / v.done) * 100) : 0 })).sort((a, b) => b.done - a.done),
     byReason: Object.entries(byReason).sort((a, b) => b[1] - a[1]), byType: Object.entries(byType), byDay: Object.entries(byDay).sort(),
     nc: { total: ncs.length, open: ncs.filter((s) => s.ncState === 'open').length, sent: ncs.filter((s) => s.ncState === 'sent').length, closed: ncs.filter((s) => s.ncState === 'closed').length,
       avgNotifyDays: notifyDays.length ? +(notifyDays.reduce((a, b) => a + b, 0) / notifyDays.length).toFixed(1) : null },
     holdsOpen,
-    review: { total: reviews.length, agree: reviews.filter((r) => r.agree).length, rate: reviews.length ? Math.round(reviews.filter((r) => r.agree).length / reviews.length * 100) : null },
+    review: { total: reviews.length, agree: reviews.filter(okRev).length, rate: reviews.length ? Math.round(reviews.filter(okRev).length / reviews.length * 100) : null,
+      differ: disp.length, objections: disp.filter((s) => s.reviewReply === 'object').length, objectionsOpen: disp.filter((s) => s.reviewReply === 'object' && !s.disputeOutcome).length,
+      overturned: disp.filter((s) => s.disputeOutcome === 'evaluator').length, inquiries: disp.filter((s) => s.inquirySince).length,
+      inquiriesLate: disp.filter((s) => s.inquirySince && (s.inquiryLate || (s.disputeInquiry === 'open' && todayRiyadh() > s.inquiryDue))).length },
     waiting: S.filter((s) => s.status === 'waiting').map((s) => ({ caseNo: s.caseNo, due: s.waitDue, late: s.waitDue < todayRiyadh() })),
   };
 }

@@ -10,8 +10,8 @@ import {
   getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, documentId,
   writeBatch, serverTimestamp, FieldPath, Timestamp, connectFirestoreEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import * as C from './core.js?v=0.9';
-import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.9';
+import * as C from './core.js?v=0.13';
+import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.13';
 
 const app = initializeApp(firebaseConfig, 'qsampling');
 // مثل صفحة الحضور: الدخول ما ينحفظ في المتصفح (لو قفلت الصفحة تدخل من جديد)
@@ -78,7 +78,7 @@ export function cloudStore() {
     }
     // تعديلات الصفحة (يقيّم؟ مفعّل؟) + موظفين مضافين يدوي
     for (const [email, o] of Object.entries(overrides || {})) {
-      if (out[email]) { if (o.evaluates !== undefined) out[email].evaluates = o.evaluates; if (o.active !== undefined) out[email].active = o.active; }
+      if (out[email]) { for (const k of ['evaluates', 'active', 'holdSpec', 'dirSpec']) if (o[k] !== undefined) out[email][k] = o[k]; }
       else if (o.manual) out[email] = { ...o, id: email, email, fromAttendance: false };
     }
     return out;

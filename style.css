@@ -98,3 +98,4 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-start; margin-t
 .log-diff { font-size: 12px; color: var(--muted); }
 .log-diff b { color: var(--ink); }
 .login .card input { width: 100%; }
+.note.warn { background: #fdf0ec; border-color: #f0c7b8; border-inline-start-color: var(--brick); }
