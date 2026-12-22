@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>توزيع العينات وأرشفة التقييم — وحدة جودة التصرفات</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap">
+  <link rel="stylesheet" href="style.css?v=0.3">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230A3556'/%3E%3Cpath d='M9 17l5 5 9-11' stroke='%23BC9975' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <svg class="geo" viewBox="0 0 1000 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><polygon points="0,300 0,120 260,40 520,150 520,300" fill="#ffffff" opacity=".05"></polygon><polygon points="600,0 1000,0 1000,220 760,300 640,120" fill="#ffffff" opacity=".04"></polygon><polyline points="40,300 300,70 560,190 560,300" fill="none" stroke="#BC9975" stroke-opacity=".35" stroke-width="2"></polyline><polyline points="700,0 820,180 1000,120" fill="none" stroke="#ffffff" stroke-opacity=".15" stroke-width="2"></polyline></svg>
+    <div class="wrap">
+      <div class="headrow">
+        <div class="brand"><img id="rerLogo" src="rer-logo.png" alt="RER السجل العقاري" width="136"></div>
+        <div class="who" id="who"></div>
+      </div>
+      <h1>توزيع العينات وأرشفة التقييم</h1>
+      <p class="dept" id="unitName">وحدة جودة التصرفات</p>
+      <p class="sub" id="todayLine"></p>
+    </div>
+  </header>
+  <div id="demoBar" class="demo-bar" hidden></div>
+  <div class="tabsbar"><nav id="tabs" class="tabs wrap"></nav></div>
+  <main id="main"><div class="loading">جاري التحميل…</div></main>
+  <div id="toast" class="toast" hidden></div>
+  <dialog id="dlg"><form method="dialog" id="dlgBody"></form></dialog>
+  <script type="module" src="app.js?v=0.3"></script>
+</body>
+</html>
