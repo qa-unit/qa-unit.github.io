@@ -10,8 +10,8 @@ import {
   getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, documentId,
   writeBatch, serverTimestamp, FieldPath, Timestamp, connectFirestoreEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import * as C from './core.js?v=0.6';
-import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.6';
+import * as C from './core.js?v=0.7';
+import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.7';
 
 const app = initializeApp(firebaseConfig, 'qsampling');
 // مثل صفحة الحضور: الدخول ما ينحفظ في المتصفح (لو قفلت الصفحة تدخل من جديد)
@@ -256,6 +256,7 @@ export function cloudStore() {
 
   return {
     mode: 'cloud',
+    domain: ALLOWED_EMAIL_DOMAIN || '',
     async login(email, password) {
       email = String(email || '').trim().toLowerCase();
       if (ALLOWED_EMAIL_DOMAIN && !email.endsWith('@' + ALLOWED_EMAIL_DOMAIN)) throw friendly(new Error(`استخدم إيميل @${ALLOWED_EMAIL_DOMAIN}`));

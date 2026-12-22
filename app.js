@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.6';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.6';
-import { buildXlsx, download } from './xlsx.js?v=0.6';
-import { demoPaste } from './demo.js?v=0.6';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.6';
+import * as C from './core.js?v=0.7';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.7';
+import { buildXlsx, download } from './xlsx.js?v=0.7';
+import { demoPaste } from './demo.js?v=0.7';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.7';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -757,9 +757,21 @@ function teamCard() {
     const who = h('select', {}, h('option', { value: '' }, '— اختر من صفحة الحضور —'), outside.map(([email, e]) => h('option', { value: email }, `${e.nameAr || email} (${e.sheet})`)));
     const role = h('select', {}, Object.entries(C.ROLES).map(([k, t]) => h('option', { value: k, selected: k === 'distributor' }, t)));
     const others = Object.values(users).filter((u) => !S.view.employees[u.id]);
-    parts.push(h('h3', {}, 'صلاحية لشخص من قسم ثاني (مثل التوزيع)'),
-      h('div', { class: 'row' }, h('label', {}, 'الشخص', who), h('label', {}, 'الصلاحية', role),
-        h('button', { class: 'btn', onclick: () => { if (!who.value) return toast('اختر الشخص', true); run(() => act('saveUser', { u: { id: who.value, name: att.roster[who.value]?.nameAr || '', role: role.value, employeeId: who.value } }), 'انحفظت الصلاحية'); } }, 'إضافة')),
+    const dom = S.store.domain || '';
+    const mail = h('input', { type: 'email', dir: 'ltr', placeholder: dom ? `name@${dom}` : 'name@company' });
+    const mname = h('input', { placeholder: 'الاسم' });
+    const add = () => {
+      const typed = mail.value.trim().toLowerCase();
+      const id = who.value || typed;
+      if (!id) return toast('اختر الشخص من القائمة أو اكتب إيميله', true);
+      if (!who.value && (!/^[^@\s]+@[^@\s]+$/.test(typed) || (dom && !typed.endsWith('@' + dom)))) return toast(dom ? `اكتب إيميل ينتهي بـ @${dom}` : 'الإيميل غير صحيح', true);
+      const name = who.value ? (att.roster[who.value]?.nameAr || '') : mname.value.trim();
+      run(() => act('saveUser', { u: { id, name, role: role.value, employeeId: id } }), 'انحفظت الصلاحية');
+    };
+    parts.push(h('h3', {}, 'صلاحية لشخص من قسم ثاني (مثل التوزيع أو من الإدارة)'),
+      h('div', { class: 'row' }, h('label', {}, 'من قائمة الحضور', who), h('span', { class: 'muted' }, 'أو'), h('label', {}, 'اكتب الإيميل', mail), h('label', {}, 'الاسم', mname), h('label', {}, 'الصلاحية', role),
+        h('button', { class: 'btn', onclick: add }, 'إضافة')),
+      h('div', { class: 'muted' }, 'الشخص لازم يكون له حساب مفعّل في صفحة الحضور والإجازات بنفس الإيميل، عشان يقدر يدخل.'),
       others.length ? table(['الاسم', 'الإيميل', 'الصلاحية', 'مفعّل؟'], others.map((u) => [u.name || att.roster[u.id]?.nameAr || u.id, u.id, roleSel(u.id, u.role),
         h('input', { type: 'checkbox', checked: u.active !== false, onchange: (ev) => run(() => act('saveUser', { u: { ...u, active: ev.target.checked } }), 'انحفظ') })])) : null);
   }
