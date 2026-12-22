@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.8';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.8';
-import { buildXlsx, download } from './xlsx.js?v=0.8';
-import { demoPaste } from './demo.js?v=0.8';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.8';
+import * as C from './core.js?v=0.9';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.9';
+import { buildXlsx, download } from './xlsx.js?v=0.9';
+import { demoPaste } from './demo.js?v=0.9';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.9';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -153,6 +153,7 @@ function tabToday() {
       Object.keys(per).length ? table(['المقيّم', 'الموزع له', 'المنجز', 'بانتظار مستند', 'الإنجاز', ''],
         Object.entries(per).map(([id, p]) => { const x = pct(p.done, st.perEvaluator); return [empName(id), p.given, p.done, p.wait, h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, x)}%` })), h('span', {}, h('span', { class: 'light ' + light(x) }), ' ', x + '%')]; }))
         : h('div', { class: 'muted' }, 'ما فيه توزيع اليوم للحين.')),
+    confirmCard(d),
     (waiting.length || naPending.length) && can('decidePending') ? h('div', { class: 'card' }, h('h2', {}, 'يحتاج قرار القائد'),
       waiting.length ? h('div', {}, h('h3', {}, `بانتظار مستند (المهلة ${st.pendingDocDays} يوم عمل)`), table(['رقم الحالة', 'المقيّم', 'من', 'آخر موعد', ''],
         waiting.map((s) => [s.caseNo, empName(s.evaluatorId), s.waitSince, h('span', { class: s.waitDue < d ? 'err' : '' }, s.waitDue), h('button', { class: 'btn sec', onclick: () => pendingDialog(s) }, 'قرار')]))) : null,
@@ -167,6 +168,29 @@ function table(heads, rows, opts = {}) {
     h('tbody', {}, rows.map((r, ri) => h('tr', { class: opts.onRow ? 'click' : '', onclick: opts.onRow ? () => opts.onRow(ri) : null }, r.map((c, i) => h('td', { class: opts.cellColors?.[i] || '' }, c)))))));
 }
 
+// مصادقة القائد على «غير مطابق»: تقييمه هو يروح للمشرف
+function confirmCard(d) {
+  if (!can('confirmNC')) return null;
+  const me = S.view.me; const boss = ['admin', 'supervisor'].includes(me.role);
+  const list = Object.values(S.view.samples).filter((s) => s.ncConfirm === 'pending' && (boss || !((me.employeeId && s.evaluatorId === me.employeeId) || s.evaluatedBy === me.id)))
+    .sort((a, b) => (a.ncConfirmDue || '').localeCompare(b.ncConfirmDue || ''));
+  if (!list.length) return null;
+  return h('div', { class: 'card' }, h('h2', {}, `غير مطابق بانتظار المصادقة (${list.length})`),
+    h('div', { class: 'muted' }, `المهلة ${S.view.settings.ncConfirmDays || 1} يوم عمل. إذا ما اقتنعت رجّعه للمقيّم مع السبب. تقييم القائد نفسه يصادق عليه المشرف.`),
+    table(['رقم الحالة', 'المقيّم', 'السبب', 'النوع', 'الدرجة', 'آخر موعد', ''], list.map((s) => [s.caseNo, empName(s.evaluatorId), s.ncReason, s.errorType || '—', s.severity || '—',
+      h('span', { class: s.ncConfirmDue < d ? 'err' : '' }, s.ncConfirmDue || ''), h('button', { class: 'btn sec', onclick: () => confirmDialog(s) }, 'راجع')])));
+}
+function confirmDialog(s) {
+  const why = h('select', { name: 'returnReason' }, h('option', { value: '' }, '— سبب الإرجاع —'), C.RETURN_REASONS.map((r) => h('option', { value: r }, r)));
+  const field = (l, v) => h('div', {}, h('div', { class: 'muted' }, l), h('div', {}, v || '—'));
+  openDialog(`مصادقة عدم المطابقة: ${s.caseNo}`, [
+    h('div', { class: 'muted' }, `${svcName(s.service)} — ${empName(s.evaluatorId)} — ${s.evalDate || ''}`),
+    h('div', { class: 'form-grid' }, field('سبب عدم المطابقة', s.ncReason), field('نوع الخطأ', s.errorType), field('الدرجة', s.severity), field('رقم المرجع', s.refId),
+      field('وصف عدم المطابقة', s.ncDesc), field('البيانات المراد تصحيحها', s.toCorrect), field('ملاحظات المقيّم', s.notes)),
+    h('h3', {}, 'إذا بترجعه للمقيّم'), h('label', {}, 'سبب الإرجاع', why)],
+    [['مصادقة', async () => !!await run(() => act('confirmNC', { id: s.id, approve: true }), 'تمت المصادقة، وراح لعدم المطابقة')],
+      ['إرجاع للمقيّم', async () => !!await run(() => act('confirmNC', { id: s.id, approve: false, reason: why.value }), 'رجع للمقيّم مع السبب')]]);
+}
 function pendingDialog(s) {
   const reason = h('select', {}, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((r) => h('option', {}, r)));
   const note = h('textarea', { class: 'ar', placeholder: 'ملاحظة' });
@@ -310,9 +334,9 @@ function tabMine() {
   return h('div', {},
     h('div', { class: 'grid' }, kpi('باقي علي', open.filter((s) => s.sampleType !== C.SAMPLE_TYPES.RESERVE).length), kpi('خلصت اليوم', done.length), kpi('المستهدف', S.view.settings.perEvaluator), kpi('احتياط', open.filter((s) => s.sampleType === C.SAMPLE_TYPES.RESERVE).length)),
     h('div', { class: 'card' }, h('h2', {}, 'الطلبات الموزعة لي'), h('div', { class: 'muted' }, 'المعلقة أول. الاحتياط آخر شي، تفتحه بس إذا خلصت أو طلب ما ينفع.'),
-      open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : '']), { onRow: (i) => evalDialog(open[i]) })
+      open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : s.ncConfirm === 'returned' ? h('span', { class: 'err' }, 'رجّعه القائد: ' + s.returnReason) : '']), { onRow: (i) => evalDialog(open[i]) })
         : h('div', { class: 'muted' }, 'ما عليك شي حالياً.')),
-    done.length ? h('div', { class: 'card' }, h('h2', {}, 'اللي خلصته اليوم (تقدر تعدله اليوم بس)'), table(['رقم الحالة', 'الخدمة', 'القرار', 'السبب'], done.map((s) => [s.caseNo, svcName(s.service), decPill(s.decision), s.ncReason || s.naReason || '']), { onRow: (i) => evalDialog(done[i]) })) : null);
+    done.length ? h('div', { class: 'card' }, h('h2', {}, 'اللي خلصته اليوم (تقدر تعدله اليوم بس)'), table(['رقم الحالة', 'الخدمة', 'القرار', 'السبب', 'المصادقة'], done.map((s) => [s.caseNo, svcName(s.service), decPill(s.decision), s.ncReason || s.naReason || '', ({ pending: 'بانتظار القائد', confirmed: 'صادق القائد' })[s.ncConfirm] || '']), { onRow: (i) => evalDialog(done[i]) })) : null);
 }
 const ORDER = { [C.SAMPLE_TYPES.HOLD]: 0, [C.SAMPLE_TYPES.RANDOM]: 1, [C.SAMPLE_TYPES.DIRECTED]: 2, [C.SAMPLE_TYPES.RESERVE]: 3 };
 const sortWork = (a, b) => (ORDER[a.sampleType] ?? 9) - (ORDER[b.sampleType] ?? 9) || a.caseNo.localeCompare(b.caseNo);
@@ -343,13 +367,14 @@ function evalDialog(s, { archiveEdit = false } = {}) {
   const green = h('div', {}, editWhy, h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'قرار مقيم الجودة', dec), h('label', { class: 'field-green' }, 'عدد العمليات', inp('evalOps'))),
     ncBox, naBox, h('label', { class: 'field-green' }, 'الملاحظات والمقترحات', ta('notes')));
   const collect = (root) => { const o = {}; root.querySelectorAll('[name]').forEach((el) => { o[el.name] = el.value; }); return o; };
+  const back = s.ncConfirm === 'returned' ? h('div', { class: 'note' }, `رجّعه القائد للمراجعة: ${s.returnReason}`) : null;
   const meta = h('div', { class: 'muted' }, `${s.sampleType} — ${svcName(s.service)} ${s.channel ? '— ' + s.channel : ''} ${s.sampleName ? '— ' + s.sampleName : ''} — سحب ${s.drawDate}${s.evaluatorId ? ' — ' + empName(s.evaluatorId) : ''}${s.locked ? ' — مقفل للمراجعة الثانية' : ''}`);
   const hist = Object.values(S.view.logs || {}).filter((l) => l.sampleId === s.id).sort((a, b) => a.at.localeCompare(b.at));
   const histBox = hist.length ? h('details', {}, h('summary', {}, `سجل هذا الطلب (${hist.length})`), table(['الوقت', 'من', 'وش صار'], hist.map((l) => [new Date(l.at).toLocaleString('ar-SA-u-nu-latn', { timeZone: 'Asia/Riyadh' }), l.byName || l.by, l.note]))) : null;
-  openDialog(`تقييم الطلب ${s.caseNo}`, [meta, histBox, h('div', { class: 'legend' }, h('span', { class: 'lb' }, 'من السيرفس'), h('span', { class: 'lg' }, 'يعبيها المقيّم')), h('div', { class: 'form-grid' }, blue), h('h3', {}, 'التقييم'), green],
+  openDialog(`تقييم الطلب ${s.caseNo}`, [meta, back, histBox, h('div', { class: 'legend' }, h('span', { class: 'lb' }, 'من السيرفس'), h('span', { class: 'lg' }, 'يعبيها المقيّم')), h('div', { class: 'form-grid' }, blue), h('h3', {}, 'التقييم'), green],
     [[archiveEdit ? 'حفظ التعديل' : 'حفظ وأرشفة', async (form) => {
       const data = collect(form);
-      const r = await run(() => act(archiveEdit ? 'editArchive' : 'saveEval', { id: s.id, data }), archiveEdit ? 'انحفظ التعديل وانسجل' : 'انحفظ وانأرشف');
+      const r = await run(() => act(archiveEdit ? 'editArchive' : 'saveEval', { id: s.id, data }), archiveEdit ? 'انحفظ التعديل وانسجل' : (x) => (x?.ncConfirm === 'pending' ? 'انحفظ، وينتظر مصادقة القائد' : 'انحفظ وانأرشف'));
       return !!r;
     }]]);
 }
@@ -375,7 +400,7 @@ function ask(msg) {
 }
 function openDialog(title, body, buttons) {
   const dlg = $('#dlg'); const f = $('#dlgBody');
-  f.replaceChildren(h('h2', { style: 'margin-top:0;color:var(--navy)' }, title), ...body,
+  f.replaceChildren(h('h2', { style: 'margin-top:0;color:var(--navy)' }, title), ...body.filter((x) => x != null && x !== false),
     h('div', { class: 'actions' }, buttons.map(([label, fn], i) => h('button', { class: 'btn' + (i ? ' sec' : ''), type: 'button', onclick: async () => { const keep = (await fn(f)) === false; if (!keep) dlg.close(); } }, label)),
       h('button', { class: 'btn sec', type: 'button', onclick: () => dlg.close() }, 'إغلاق')));
   dlg.showModal();
@@ -559,7 +584,9 @@ function tabSettings() {
     parts.push(h('div', { class: 'card' }, h('h2', {}, 'أرقام الخطة'),
       h('div', { class: 'row' }, num('perEvaluator', 'المستهدف اليومي لكل مقيّم'), num('reservePerEvaluator', 'احتياط لكل مقيّم'), num('randomShare', 'نسبة العشوائية من غير المعلقة'),
         num('holdMinDays', 'المعلق يدخل بعد (أيام)'), num('maxPerYear', 'أقصى مرات للطلب بالسنة'), num('pendingDocDays', 'مهلة بانتظار مستند (أيام عمل)'),
-        num('reviewLeaderPct', 'المراجعة الثانية: القائد ٪'), num('reviewSupervisorPct', 'المراجعة الثانية: المشرف ٪'), num('statusGreen', 'أخضر من ٪'), num('statusYellow', 'أصفر من ٪')),
+        num('reviewLeaderPct', 'المراجعة الثانية: القائد ٪'), num('reviewSupervisorPct', 'المراجعة الثانية: المشرف ٪'), num('statusGreen', 'أخضر من ٪'), num('statusYellow', 'أصفر من ٪'),
+        h('label', {}, 'مصادقة القائد على غير مطابق', h('select', { onchange: (e) => (st.ncConfirmScope = e.target.value) }, Object.entries(C.NC_CONFIRM_SCOPES).map(([k, t]) => h('option', { value: k, selected: (st.ncConfirmScope || 'all') === k }, t)))),
+        num('ncConfirmDays', 'مهلة المصادقة (أيام عمل)')),
       h('h3', {}, 'أوزان الخدمات (من إجمالي العينة، المجموع 100)'), table(['الخدمة', 'القناة', 'الوزن ٪'], wRows),
       h('h3', {}, 'ربط «أنشئ بواسطة» بالقناة'), channelTable(st),
       h('h3', {}, 'رمز الخدمة (أول حرفين في رقم الحالة) ← الخدمة'), prefixTable(st),
@@ -819,10 +846,10 @@ function teamCard() {
     h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r === 'assistant' ? 'evaluator' : r) ? '✓' : ''))]))));
   return h('div', { class: 'card' }, parts);
 }
-const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', editReasons: 'تعديل قائمة أسباب عدم المطابقة', employees: 'الموظفين', users: 'الحسابات' };
+const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', confirmNC: 'المصادقة على غير مطابق', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', editReasons: 'تعديل قائمة أسباب عدم المطابقة', employees: 'الموظفين', users: 'الحسابات' };
 
 // ------------------------------------------------ السجل
-const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };
+const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', ncConfirm: 'مصادقة عدم المطابقة', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };
 const logTime = (l) => { try { return new Date(l.at).toLocaleString('ar-SA-u-nu-latn', { timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return l.at; } };
 const logDay = (l) => C.todayRiyadh(new Date(l.at));
 const diffText = (l) => {

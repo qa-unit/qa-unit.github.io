@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.8';
+export const VERSION = '0.9';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -27,6 +27,13 @@ export const NA_REASONS = ['إلغاء من النظام', 'إلغاء من ال
 export const ERROR_TYPES = ['إجرائي', 'بشري', 'تقني'];
 export const SEVERITIES = ['Major', 'Minor', 'Obs'];
 // سبب تعديل تقييم من الأرشيف (إلزامي، من القائمة بس)
+// مصادقة القائد على «غير مطابق»: سبب الإرجاع للمقيّم (من القائمة بس)
+export const RETURN_REASONS = ['سبب عدم المطابقة غير صحيح', 'نوع الخطأ أو الدرجة غير صحيحة', 'الطلب مطابق', 'الوصف ناقص أو غير واضح', 'رقم المرجع غير صحيح'];
+export const NC_CONFIRM_SCOPES = { all: 'كل غير مطابق', major: 'الجسيم (Major) بس', off: 'بدون مصادقة' };
+export function needsConfirm(settings, row) {
+  const sc = settings?.ncConfirmScope || 'all';
+  return row.decision === DECISIONS.NC && (sc === 'all' || (sc === 'major' && row.severity === 'Major'));
+}
 export const EDIT_REASONS = ['خطأ في التقييم', 'نتيجة المراجعة الثانية', 'اعتراض مقبول', 'تصحيح بيانات السيرفس'];
 export const SAMPLE_TYPES = { RANDOM: 'عشوائية', DIRECTED: 'انتقائية موجهة', HOLD: 'معلقة', RESERVE: 'احتياط' };
 
@@ -101,6 +108,8 @@ export function defaultSettings() {
     reviewLeaderPct: 10,       // المراجعة الثانية: القائد
     reviewSupervisorPct: 5,    // المراجعة الثانية: المشرف
     statusGreen: 100, statusYellow: 90,
+    ncConfirmScope: 'all',     // مصادقة القائد على غير مطابق: all | major | off
+    ncConfirmDays: 1,          // مهلة المصادقة (أيام عمل)
     includeStatuses: ['completed', 'approved', 'rejected', 'cancel', 'hold'],
     excludeCancelReasons: ['عدم السداد', 'عدم قبول الأطراف'],
     prefixMap: { CR: 'CR', SR: 'SR', MG: 'MG', MR: 'MR', TR: 'TR', DT: 'DT', CO: 'CO' },
@@ -231,6 +240,7 @@ export const CAN = {
   evaluate: ['evaluator', 'leader'],
   decidePending: ['admin', 'supervisor', 'leader'],
   approveNA: ['admin', 'supervisor', 'leader'],
+  confirmNC: ['admin', 'supervisor', 'leader'],
   editArchive: ['admin', 'supervisor'],
   ncNotify: ['admin', 'supervisor', 'excellence', 'excLead', 'leader'],
   reviewDraw: ['admin', 'supervisor', 'leader'],
@@ -523,6 +533,7 @@ export const ACTIONS = {
     if (!(own && can(user, 'evaluate')) && !isBoss && !(isLead && !s.locked)) throw new Error('هذا الطلب مو موزع لك');
     if (s.locked && !isBoss) throw new Error('الطلب مقفل لأنه في المراجعة الثانية');
     if (s.status === 'evaluated' && !isBoss && s.evalDate !== todayRiyadh()) throw new Error('انقفل التعديل بعد يوم التقييم. اطلب من المشرف');
+    if (s.ncConfirm === 'confirmed' && !isBoss) throw new Error('القائد صادق على عدم المطابقة. أي تعديل يكون من الأرشيف');
     const d = {}; for (const f of EVAL_FIELDS) if (data[f.key] !== undefined) d[f.key] = norm(data[f.key]);
     if (!DECISION_LIST.includes(d.decision)) throw new Error('اختر القرار');
     if (d.decision === DECISIONS.NC) {
@@ -546,11 +557,33 @@ export const ACTIONS = {
       const done = /complete|approved|مكتمل/i.test(s.snStatus || '');
       row.needsApproval = d.decision === DECISIONS.NA && done ? 'pending' : '';
       row.counted = !(d.decision === DECISIONS.NA && done);
-      if (d.decision === DECISIONS.NC && !s.ncState) { row.ncState = 'open'; row.ncNo = nextNcNo(db, T); }
+      if (d.decision === DECISIONS.NC && needsConfirm(db.settings, row) && s.ncConfirm !== 'confirmed') {
+        // ينتظر مصادقة القائد: ما ينحسب ولا يروح لعدم المطابقة لين يصادق
+        row.ncConfirm = 'pending'; row.ncConfirmDue = addWorkDays(today, db.settings.ncConfirmDays || 1);
+      } else if (d.decision === DECISIONS.NC && !s.ncState) { row.ncState = 'open'; row.ncNo = nextNcNo(db, T); }
       if (d.decision !== DECISIONS.NC && s.ncState === 'open') row.ncState = 'cancelled';
+      if (d.decision !== DECISIONS.NC && ['pending', 'returned'].includes(s.ncConfirm)) { row.ncConfirm = ''; row.ncConfirmDue = ''; }
     }
     T.put('samples', row);
     T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}`, { sampleId: id, before: prev, after: { decision: d.decision } });
+    return { changes: T.changes, result: row };
+  },
+
+  // القائد يصادق على «غير مطابق» أو يرجعه للمقيّم بسبب. تقييم القائد نفسه يصادق عليه المشرف
+  confirmNC(db, user, { id, approve, reason = '' }) {
+    need(user, 'confirmNC');
+    const s = db.samples[id]; if (!s || s.ncConfirm !== 'pending') throw new Error('الطلب مو بانتظار المصادقة');
+    const mine = (user.employeeId && s.evaluatorId === user.employeeId) || s.evaluatedBy === user.id;
+    if (mine && !['admin', 'supervisor'].includes(user.role)) throw new Error('هذا تقييمك، يصادق عليه المشرف');
+    const T = tx(db, user); const row = { ...s, ncConfirmBy: user.id, ncConfirmAt: nowIso() };
+    if (approve) {
+      row.ncConfirm = 'confirmed'; row.ncState = 'open'; row.ncNo = s.ncNo || nextNcNo(db, T);
+      T.put('samples', row); T.log('ncConfirm', `مصادقة عدم المطابقة ${s.caseNo}`, { sampleId: id });
+    } else {
+      const r = norm(reason); if (!RETURN_REASONS.includes(r)) throw new Error('اختر سبب الإرجاع');
+      Object.assign(row, { ncConfirm: 'returned', returnReason: r, status: 'assigned', closedDate: '' });
+      T.put('samples', row); T.log('ncConfirm', `إرجاع ${s.caseNo} للمقيّم: ${r}`, { sampleId: id, reason: r });
+    }
     return { changes: T.changes, result: row };
   },
 
@@ -837,7 +870,7 @@ export function report(view, { from, to, kind = '' }) {
   // فلتر المعلقة: الكل، بدون المعلقة، المعلقة بس
   const kindOk = (s) => !kind || (kind === 'hold' ? s.sampleType === SAMPLE_TYPES.HOLD : s.sampleType !== SAMPLE_TYPES.HOLD);
   const S = Object.values(view.samples).filter((s) => !s.blind && kindOk(s));
-  const evald = S.filter((s) => s.status === 'evaluated' && inRange(s.closedDate) && s.counted !== false);
+  const evald = S.filter((s) => s.status === 'evaluated' && inRange(s.closedDate) && s.counted !== false && s.ncConfirm !== 'pending');
   const byEval = {}; const bySvc = {}; const byReason = {}; const byType = {}; const byDay = {};
   for (const s of evald) {
     const e = (byEval[s.evaluatorName || s.evaluatorId || '—'] ||= { done: 0, ok: 0, nc: 0, na: 0, days: new Set() });
