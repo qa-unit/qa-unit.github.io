@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.3';
+export const VERSION = '0.5';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -220,10 +220,10 @@ export function isHoldStatus(s) { return /hold|معلق/i.test(String(s ?? ''));
 
 // ---------------------------------------------------------------- الصلاحيات
 export const CAN = {
-  // فريق التوزيع فقط يرفع الملف ويسحب ويوزع
-  importPool: ['distributor'],
-  draw: ['distributor'],
-  assign: ['distributor'],
+  // فريق التوزيع يرفع الملف ويسحب ويوزع، والأدمن (رئيس الوحدة) يقدر بعد، وكله ينكتب في السجل
+  importPool: ['admin', 'distributor'],
+  draw: ['admin', 'distributor'],
+  assign: ['admin', 'distributor'],
   presence: ['admin', 'supervisor', 'distributor', 'leader', 'assistant'],
   evaluate: ['evaluator', 'leader', 'assistant'],
   decidePending: ['admin', 'supervisor', 'leader', 'assistant'],
@@ -272,15 +272,18 @@ function tx(db, user) {
 // كل إجراء يرجّع { changes, result }
 export const ACTIONS = {
   // لصق ملف السيرفس في المخزون (Pool)
-  importPool(db, user, { text, kind = 'general', sampleName = '', fileName = '' }) {
+  importPool(db, user, { text, kind: mode = 'general', sampleName = '', fileName = '' }) {
     need(user, 'importPool');
     const T = tx(db, user); const st = db.settings;
     const rows = parseTsv(text);
     if (rows.length < 2) throw new Error('الصق الجدول مع سطر العناوين');
     const { map, unmapped } = mapHeaders(rows[0]);
     if (map.caseNo === undefined) throw new Error('ما لقيت عمود «رقم الحالة» في العناوين');
+    // النوع: عشوائية لحال، معلقة لحال، أو عينة انتقائية موجهة (general القديم = الاثنين مع بعض حسب حالة الطلب)
+    if (!['general', 'random', 'hold', 'directed'].includes(mode)) throw new Error('اختر النوع');
+    const kind = mode === 'directed' ? 'directed' : 'general';
     if (kind === 'directed' && !norm(sampleName)) throw new Error('اكتب اسم العينة الانتقائية');
-    const batch = { id: uid(), at: nowIso(), by: user.id, kind, sampleName: norm(sampleName), fileName: norm(fileName), count: 0, holds: 0, general: 0, dup: 0, unknown: 0, unmapped };
+    const batch = { id: uid(), at: nowIso(), by: user.id, kind, mode, sampleName: norm(sampleName), fileName: norm(fileName), count: 0, holds: 0, general: 0, dup: 0, unknown: 0, skippedHold: 0, unmapped };
     const seen = new Set(Object.values(db.pool).filter((p) => p.state === 'available').map((p) => p.caseNo + '|' + p.kind));
     for (const r of rows.slice(1)) {
       const o = {};
@@ -289,7 +292,8 @@ export const ACTIONS = {
       ['createdAt', 'completedAt', 'holdSince'].forEach((k) => { if (o[k]) o[k + 'Ymd'] = toYmd(o[k]); });
       o.service = serviceOf(o.caseNo, st);
       o.channel = channelOf(o.source, st);
-      o.isHold = isHoldStatus(o.snStatus);
+      o.isHold = mode === 'hold' ? true : mode === 'random' ? false : isHoldStatus(o.snStatus);
+      if (mode === 'random' && isHoldStatus(o.snStatus)) { batch.skippedHold++; continue; }
       if (!o.service) batch.unknown++;
       const key = o.caseNo + '|' + kind;
       if (seen.has(key)) { batch.dup++; continue; }
@@ -298,7 +302,7 @@ export const ACTIONS = {
       batch.count++; if (o.isHold) batch.holds++; else batch.general++;
     }
     T.put('batches', batch);
-    T.log('import', `${batch.fileName ? 'رفع ملف «' + batch.fileName + '»' : 'لصق'}: ${batch.count} طلب (${kind === 'directed' ? 'انتقائية: ' + batch.sampleName : `عشوائي ${batch.general}، معلق ${batch.holds}`})${batch.dup ? `، ${batch.dup} مكرر` : ''}`, { batchId: batch.id });
+    T.log('import', `${batch.fileName ? 'رفع ملف «' + batch.fileName + '»' : 'لصق'}: ${batch.count} طلب (${kind === 'directed' ? 'انتقائية: ' + batch.sampleName : mode === 'random' ? 'عشوائية' : mode === 'hold' ? 'معلقة' : `عشوائي ${batch.general}، معلق ${batch.holds}`})${batch.dup ? `، ${batch.dup} مكرر` : ''}${batch.skippedHold ? `، ${batch.skippedHold} حالتها معلقة ما انضافت للعشوائية` : ''}`, { batchId: batch.id });
     return { changes: T.changes, result: batch };
   },
 

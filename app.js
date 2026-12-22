@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.3';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.3';
-import { buildXlsx, download } from './xlsx.js?v=0.3';
-import { demoPaste } from './demo.js?v=0.3';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.3';
+import * as C from './core.js?v=0.5';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.5';
+import { buildXlsx, download } from './xlsx.js?v=0.5';
+import { demoPaste } from './demo.js?v=0.5';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.5';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -98,7 +98,7 @@ function tabsFor() {
   const t = [];
   const role = S.view.me.role;
   if (role !== 'evaluator') t.push(['today', 'لوحة اليوم']);
-  if (can('importPool')) t.push(['draw', 'اللصق والسحب']);
+  if (can('importPool')) t.push(['draw', 'التوزيع']);
   if (can('evaluate')) t.push(['mine', 'تقييماتي']);
   if (can('archiveAll') || role === 'evaluator') t.push(['archive', 'الأرشيف']);
   if (can('ncNotify') || can('ncRespond') || can('archiveAll')) t.push(['nc', 'عدم المطابقة']);
@@ -179,7 +179,7 @@ function pendingDialog(s) {
 function tabDraw() {
   const st = S.view.settings; const d = today();
   const avail = Object.values(S.view.pool).filter((p) => p.state === 'available');
-  const ta = h('textarea', { placeholder: 'انسخ الجدول من ملف السيرفس (مع سطر العناوين) والصقه هنا، أو اختر ملف Excel فوق' });
+  const ta = h('textarea', { placeholder: 'لصق العينة هنا' });
   let fileName = '';
   const fileInfo = h('div', { class: 'muted' });
   const sheetSel = h('select', { hidden: true });
@@ -201,7 +201,7 @@ function tabDraw() {
   };
   const fileIn = h('input', { type: 'file', accept: '.xlsx,.csv,.txt', onchange: (e) => { lastFile = e.target.files?.[0]; if (lastFile) loadFile(lastFile); } });
   sheetSel.addEventListener('change', () => lastFile && loadFile(lastFile, Number(sheetSel.value)));
-  const kind = h('select', {}, h('option', { value: 'general' }, 'عام (للسحب العشوائي والمعلقة)'), h('option', { value: 'directed' }, 'عينة انتقائية موجهة'));
+  const kind = h('select', {}, h('option', { value: 'random' }, 'عشوائية'), h('option', { value: 'hold' }, 'معلقة'), h('option', { value: 'directed' }, 'عينة انتقائية موجهة'));
   const dtypes = (S.view.dtypes || []).filter((t) => t.active !== false);
   const sName = h('select', {}, h('option', { value: '' }, dtypes.length ? '— اختر النوع —' : '— أضف نوع أول —'), dtypes.map((t) => h('option', { value: t.name }, t.name)));
   const newType = h('input', { placeholder: 'نوع جديد: مثل اسم حملة أو نوع خطأ نركز عليه' });
@@ -245,12 +245,13 @@ function tabDraw() {
     return h('div', {}, h('h3', {}, `${t} (${dirSamples.filter((s) => (s.sampleName || 'انتقائية') === t).length})`), h('div', { class: 'emp-list' }, dirPick[t])); });
   const dirTo = () => Object.fromEntries(Object.entries(dirPick).map(([t, bs]) => [t, bs.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value)]).filter(([, ids]) => ids.length));
   return h('div', {},
+    distTeamCard(),
     h('div', { class: 'card' }, h('h2', {}, '١) طلبات السيرفس: رفع ملف Excel أو لصق'),
       h('div', { class: 'legend' }, h('span', { class: 'lb' }, 'الأعمدة الزرقاء تجي من السيرفس وقت اللصق'), h('span', { class: 'lg' }, 'الأعمدة الخضراء يعبيها المقيّم')),
       h('div', { class: 'muted' }, 'العناوين المعروفة: ', C.SN_FIELDS.map((f) => f.label).join('، '), '. أي عمود ثاني ينتجاهل.'),
       h('div', { class: 'row', style: 'margin:8px 0' }, h('label', {}, 'ملف Excel أو CSV من السيرفس', fileIn), h('label', {}, 'الورقة', sheetSel)), fileInfo,
       ta, h('div', { class: 'row' }, h('label', {}, 'النوع', kind), h('label', {}, 'نوع العينة الانتقائية', sName),
-        h('button', { class: 'btn', onclick: () => run(() => act('importPool', { text: ta.value, kind: kind.value, sampleName: sName.value, fileName }), (b) => `انضاف ${b.count} طلب: ${b.general} للعشوائية و ${b.holds} معلقة${b.dup ? `، ${b.dup} مكرر` : ''}${b.unknown ? `، ${b.unknown} خدمته غير معروفة` : ''}`) }, 'إضافة للمخزون'),
+        h('button', { class: 'btn', onclick: () => run(() => act('importPool', { text: ta.value, kind: kind.value, sampleName: sName.value, fileName }), (b) => `انضاف ${b.count} طلب ${b.mode === 'random' ? 'للعشوائية' : b.mode === 'hold' ? 'معلقة' : b.mode === 'directed' ? 'للانتقائية' : `: ${b.general} للعشوائية و ${b.holds} معلقة`}${b.skippedHold ? `، و ${b.skippedHold} حالتها معلقة ما انضافت (ارفعها بنوع «معلقة»)` : ''}${b.dup ? `، ${b.dup} مكرر` : ''}${b.unknown ? `، ${b.unknown} خدمته غير معروفة` : ''}`) }, 'إضافة للمخزون'),
         S.store.mode === 'demo' ? h('button', { class: 'btn sec', onclick: () => { ta.value = demoPaste(900, Date.now() % 1000, { holds: true }); } }, 'لصق بيانات وهمية') : null)),
     h('div', { class: 'card' }, h('h2', {}, `المخزون المتاح للسحب (${avail.length})`),
       avail.length ? table(['الخدمة والقناة', 'العدد'], Object.entries(byCell).sort().map(([k, n]) => [k, n])) : h('div', { class: 'muted' }, 'المخزون فاضي.'),
@@ -689,6 +690,46 @@ function actingCard() {
 }
 
 // ------------------------------------------------ الفريق والصلاحيات (وضع الاستضافة مع صفحة الحضور)
+// فريق التوزيع: مين عنده الدور، والأدمن يضيف أو يشيل من نفس التبويب
+function distTeamCard() {
+  const users = S.view.users || {};
+  const att = S.store.attendance?.() || { roster: {} };
+  const nameOf = (id) => users[id]?.name || S.view.employees[id]?.name || att.roster[id]?.nameAr || id;
+  const team = Object.values(users).filter((u) => u.active !== false && u.role === 'distributor');
+  if (!can('users')) {
+    return h('div', { class: 'card' }, h('h2', {}, 'فريق التوزيع'),
+      h('div', { class: 'muted' }, team.length ? team.map((u) => nameOf(u.id)).join('، ') : 'ما فيه أحد بدور التوزيع للحين.'));
+  }
+  const people = new Map();
+  Object.values(S.view.employees).forEach((e) => people.set(e.email, `${e.name}${e.team ? ' (' + e.team + ')' : ''}`));
+  Object.entries(att.roster).forEach(([email, e]) => { if (!people.has(email)) people.set(email, `${e.nameAr || email}${e.sheet ? ' (' + e.sheet + ')' : ''}`); });
+  Object.values(users).forEach((u) => { if (!people.has(u.id)) people.set(u.id, u.name || u.id); });
+  const choices = [...people.entries()].filter(([id]) => !(users[id]?.role === 'distributor' && users[id]?.active !== false) && id !== S.view.me.id)
+    .sort((a, b) => a[1].localeCompare(b[1], 'ar'));
+  const who = h('select', {}, h('option', { value: '' }, '— اختر الشخص —'), choices.map(([id, t]) => h('option', { value: id }, t)));
+  const add = () => {
+    if (!who.value) return toast('اختر الشخص', true);
+    const id = who.value; const prev = users[id];
+    const go = async () => {
+      if (prev && prev.active !== false && prev.role !== 'distributor' && !(await ask(`${nameOf(id)}: الدور الحالي «${C.ROLES[prev.role] || prev.role}». نغيّره إلى «التوزيع»؟`))) return;
+      run(() => act('saveUser', { u: { ...(prev || {}), id, name: nameOf(id), role: 'distributor', employeeId: prev?.employeeId || id, active: true } }), 'انضاف لفريق التوزيع');
+    };
+    go();
+  };
+  const remove = async (u) => {
+    const e = S.view.employees[u.id];
+    const back = e ? SUGGEST(e) : '';
+    const msg = back ? `نشيل ${nameOf(u.id)} من التوزيع ونرجّع الدور «${C.ROLES[back]}»؟` : `نشيل ${nameOf(u.id)} من التوزيع؟ يتوقف دخول هذا الحساب على الصفحة.`;
+    if (!(await ask(msg))) return;
+    run(() => act('saveUser', { u: back ? { ...u, role: back, active: true } : { ...u, active: false } }), 'انشال من فريق التوزيع');
+  };
+  return h('div', { class: 'card' }, h('h2', {}, `فريق التوزيع (${team.length})`),
+    h('div', { class: 'note' }, 'اللي بدور التوزيع يشوفون هذا التبويب ويرفعون الطلبات ويسحبون ويوزعون. أنت كأدمن تقدر بعد، وكل شي ينكتب في سجل العمليات.'),
+    team.length ? table(['الاسم', 'الإيميل', ''], team.map((u) => [nameOf(u.id), u.id, h('button', { class: 'btn sec', onclick: () => remove(u) }, 'شيله من التوزيع')]))
+      : h('div', { class: 'muted' }, 'ما فيه أحد بدور التوزيع للحين.'),
+    h('div', { class: 'row', style: 'margin-top:8px' }, h('label', {}, 'أضف شخص لفريق التوزيع', who), h('button', { class: 'btn', onclick: add }, 'إضافة')));
+}
+
 const SUGGEST = (e) => (e.jobRole === 'Supervisor' ? 'supervisor' : e.jobRole === 'Leader' ? 'leader' : /co[\s-]*leader/i.test(e.jobRole || '') ? 'assistant' : 'evaluator');
 function teamCard() {
   const users = S.view.users || {};
@@ -733,7 +774,7 @@ function teamCard() {
   parts.push(h('h3', {}, 'وش يقدر يسوي كل دور'), h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r) ? '✓' : ''))]))));
   return h('div', { class: 'card' }, parts);
 }
-const PERM_NAMES = { importPool: 'لصق طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', ncRespond: 'رد فريق التصحيح', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', employees: 'الموظفين', users: 'الحسابات' };
+const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', ncRespond: 'تسجيل رد التصحيح', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', employees: 'الموظفين', users: 'الحسابات' };
 
 // ------------------------------------------------ السجل
 const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };
