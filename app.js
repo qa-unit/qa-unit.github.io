@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.7';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.7';
-import { buildXlsx, download } from './xlsx.js?v=0.7';
-import { demoPaste } from './demo.js?v=0.7';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.7';
+import * as C from './core.js?v=0.8';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.8';
+import { buildXlsx, download } from './xlsx.js?v=0.8';
+import { demoPaste } from './demo.js?v=0.8';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.8';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -105,7 +105,7 @@ function tabsFor() {
   if (can('review') || can('reviewDraw')) t.push(['review', 'المراجعة الثانية']);
   t.push(['excellence', can('excellence') ? 'تميز العمليات' : 'الاستفسارات والمكتبة']);
   if (can('reports')) t.push(['reports', 'التقارير']);
-  if (can('settings') || can('employees')) t.push(['settings', 'الإعدادات']);
+  if (can('settings') || can('employees') || can('editReasons')) t.push(['settings', 'الإعدادات']);
   if (can('viewLog')) t.push(['log', 'سجل العمليات']);
   return t;
 }
@@ -324,11 +324,11 @@ function evalDialog(s, { archiveEdit = false } = {}) {
   const naR = h('select', { name: 'naReason' }, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((r) => h('option', { selected: s.naReason === r }, r)));
   const cats = (L.categories || []).filter((c) => c.active !== false);
   const reason = h('select', { name: 'ncReason' }, h('option', { value: '' }, '— سبب عدم المطابقة —'),
-    [...new Set(cats.map((c) => c.group))].map((g) => h('optgroup', { label: g }, cats.filter((c) => c.group === g).map((c) => h('option', { value: c.item, selected: s.ncReason === c.item }, c.item)))),
-    s.ncReason && !cats.some((c) => c.item === s.ncReason) ? h('option', { selected: true }, s.ncReason) : null);
+    [...new Set(cats.map((c) => c.group))].map((g) => h('optgroup', { label: g }, cats.filter((c) => c.group === g).map((c) => h('option', { value: catKey(c), selected: s.ncReason === catKey(c) }, c.item)))),
+    s.ncReason && !cats.some((c) => catKey(c) === s.ncReason) ? h('option', { selected: true }, s.ncReason) : null);
   const etype = h('select', { name: 'errorType' }, h('option', { value: '' }, '— نوع الخطأ —'), C.ERROR_TYPES.map((t) => h('option', { selected: s.errorType === t }, t)));
   const sev = h('select', { name: 'severity' }, h('option', { value: '' }, '—'), C.SEVERITIES.map((t) => h('option', { selected: s.severity === t }, t)));
-  reason.addEventListener('change', () => { const c = cats.find((c) => c.item === reason.value); if (c) { if (C.ERROR_TYPES.includes(c.type)) etype.value = c.type; if (c.severity) sev.value = c.severity; } });
+  reason.addEventListener('change', () => { const c = cats.find((c) => catKey(c) === reason.value); if (c) { if (C.ERROR_TYPES.includes(c.type)) etype.value = c.type; if (c.severity) sev.value = c.severity; } });
   const inp = (name, ph = '') => h('input', { name, value: s[name] || '', placeholder: ph });
   const ta = (name) => h('textarea', { class: 'ar', name }, s[name] || '');
   const ncBox = h('div', { class: 'form-grid' },
@@ -339,7 +339,8 @@ function evalDialog(s, { archiveEdit = false } = {}) {
   const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
   const sync = () => { ncBox.hidden = dec.value !== C.DECISIONS.NC; naBox.hidden = dec.value !== C.DECISIONS.NA; };
   dec.addEventListener('change', sync); sync();
-  const green = h('div', {}, h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'قرار مقيم الجودة', dec), h('label', { class: 'field-green' }, 'عدد العمليات', inp('evalOps'))),
+  const editWhy = archiveEdit ? h('div', { class: 'form-grid' }, h('label', {}, 'سبب التعديل (إلزامي)', h('select', { name: 'editReason' }, h('option', { value: '' }, '— اختر السبب —'), C.EDIT_REASONS.map((r) => h('option', { value: r }, r))))) : null;
+  const green = h('div', {}, editWhy, h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'قرار مقيم الجودة', dec), h('label', { class: 'field-green' }, 'عدد العمليات', inp('evalOps'))),
     ncBox, naBox, h('label', { class: 'field-green' }, 'الملاحظات والمقترحات', ta('notes')));
   const collect = (root) => { const o = {}; root.querySelectorAll('[name]').forEach((el) => { o[el.name] = el.value; }); return o; };
   const meta = h('div', { class: 'muted' }, `${s.sampleType} — ${svcName(s.service)} ${s.channel ? '— ' + s.channel : ''} ${s.sampleName ? '— ' + s.sampleName : ''} — سحب ${s.drawDate}${s.evaluatorId ? ' — ' + empName(s.evaluatorId) : ''}${s.locked ? ' — مقفل للمراجعة الثانية' : ''}`);
@@ -563,8 +564,8 @@ function tabSettings() {
       h('h3', {}, 'ربط «أنشئ بواسطة» بالقناة'), channelTable(st),
       h('h3', {}, 'رمز الخدمة (أول حرفين في رقم الحالة) ← الخدمة'), prefixTable(st),
       h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn gold', onclick: () => run(() => act('saveSettings', { settings: st }), 'انحفظت الإعدادات') }, 'حفظ الإعدادات'))));
-    parts.push(categoriesCard());
   }
+  if (can('editReasons')) parts.push(categoriesCard());
   if (S.store.mode === 'cloud' && (can('employees') || can('users'))) parts.push(teamCard());
   if (can('users')) parts.push(actingCard());
   if (can('employees') && S.store.mode !== 'cloud') {
@@ -595,6 +596,10 @@ function tabSettings() {
 }
 // قائمة أسباب عدم المطابقة: قالب Excel يتعبّى ويترفع، والتعديل بأزرار وقوائم بدون كتابة
 const CAT_HEAD = ['المجموعة', 'البند', 'الدرجة', 'النوع'];
+// نفس أسماء الأعمدة في «ملف التصانيف» (الإنجليزي والعربي)
+const CAT_ALIASES = [['المجموعة', 'category', 'التصنيف الرئيسي'], ['البند', 'sub-category', 'subcategory', 'sub category', 'التصنيف الفرعي'], ['الدرجة', 'التصنيف', 'severity'], ['النوع', 'تصنيف الخطأ', 'نوع الخطأ', 'type']];
+// سبب عدم المطابقة ينحفظ «المجموعة — البند» عشان البند ممكن يتكرر في أكثر من مجموعة
+const catKey = (c) => (c.group ? `${c.group} — ${c.item}` : c.item);
 function categoriesCard() {
   const cats = (S.view.lists.categories || []).map((c) => ({ ...c }));
   const out = h('div');
@@ -605,30 +610,65 @@ function categoriesCard() {
     const f = e.target.files?.[0]; if (!f) return;
     try {
       const r = await readTableFile(f);
-      const head = (r.rows[0] || []).map((x) => String(x).trim());
-      if (CAT_HEAD.some((x, i) => head[i] !== x)) throw new Error(`أول سطر لازم يكون: ${CAT_HEAD.join('، ')} (نزّل القالب)`);
-      let g = ''; const bad = [];
+      const head = (r.rows[0] || []).map((x) => String(x).trim().toLowerCase());
+      const ix = CAT_ALIASES.map((names) => head.findIndex((x) => names.includes(x)));
+      if (ix.slice(0, 2).some((i) => i < 0)) throw new Error(`أول سطر لازم يكون فيه: ${CAT_HEAD.join('، ')} (نزّل القالب)`);
+      let g = ''; const bad = []; let geo = 0;
       const list = r.rows.slice(1).map((row, i) => {
-        g = String(row[0] || '').trim() || g;
-        const sev = String(row[2] || '').trim(); const t = String(row[3] || '').trim().replace('اجرائي', 'إجرائي');
-        const item = String(row[1] || '').trim();
+        const cell = (k) => (ix[k] < 0 ? '' : String(row[ix[k]] ?? '').trim());
+        g = cell(0) || g;
+        const sevRaw = cell(2); const sev = C.SEVERITIES.find((x) => x.toLowerCase() === sevRaw.toLowerCase()) || sevRaw; const t = cell(3).replace('اجرائي', 'إجرائي');
+        const item = cell(1);
         if (item && sev && !C.SEVERITIES.includes(sev)) bad.push(`سطر ${i + 2}: الدرجة «${sev}»`);
-        if (item && t && !C.ERROR_TYPES.includes(t)) bad.push(`سطر ${i + 2}: النوع «${t}»`);
+        if (item && t === 'جيومكاني') geo++;
+        else if (item && t && !C.ERROR_TYPES.includes(t)) bad.push(`سطر ${i + 2}: النوع «${t}»`);
         return { group: g, item, severity: C.SEVERITIES.includes(sev) ? sev : '', type: C.ERROR_TYPES.includes(t) ? t : '', active: true };
       }).filter((c) => c.item);
+      const seen = new Set(); const dups = [];
+      for (const c of list) { const k = catKey(c); if (seen.has(k)) dups.push(c.item); seen.add(k); }
+      if (dups.length) throw new Error(`فيه بنود مكررة في نفس المجموعة: ${dups.slice(0, 3).join('، ')}`);
       if (!list.length) throw new Error('ما لقيت بنود في الملف');
-      out.replaceChildren(h('div', { class: 'note' }, `قريت ${list.length} بند في ${new Set(list.map((c) => c.group)).size} مجموعة.`, bad.length ? h('div', { class: 'err' }, `قيم مو من القائمة وانتركت فاضية: ${bad.slice(0, 5).join('، ')}${bad.length > 5 ? '…' : ''}`) : null),
+      out.replaceChildren(h('div', { class: 'note' }, `قريت ${list.length} بند في ${new Set(list.map((c) => c.group)).size} مجموعة.`, geo ? ` ${geo} بند نوعها جيومكاني تنحط بدون نوع، والمقيّم يختار السبب وقت التقييم.` : '', bad.length ? h('div', { class: 'err' }, `قيم مو من القائمة وانتركت فاضية: ${bad.slice(0, 5).join('، ')}${bad.length > 5 ? '…' : ''}`) : null),
         h('button', { class: 'btn gold', onclick: async () => (await ask(`تستبدل القائمة الحالية (${cats.length}) بالملف (${list.length})؟`)) && save(list, `انحفظت ${list.length} بند`) }, 'استبدال القائمة بالملف'));
     } catch (err) { out.replaceChildren(h('div', { class: 'err' }, err.message || String(err))); }
   } });
   const sel = (opts, cur, on) => h('select', { onchange: (e) => on(e.target.value) }, h('option', { value: '' }, '—'), opts.map((o) => h('option', { value: o, selected: o === cur }, o)));
   const upd = (i, k, v) => { const list = cats.map((c) => ({ ...c })); list[i][k] = v; save(list, 'انحفظ'); };
+  const dupItem = (group, item, skip = -1) => cats.some((c, j) => j !== skip && c.group === group && c.item === item);
+  const txt = (i, k) => h('input', { value: cats[i][k] || '', onchange: (e) => {
+    const v = e.target.value.trim();
+    if (!v) { e.target.value = cats[i][k] || ''; return toast('الخانة ما تكون فاضية', 'err'); }
+    const g = k === 'group' ? v : cats[i].group; const it = k === 'item' ? v : cats[i].item;
+    if (dupItem(g, it, i)) { e.target.value = cats[i][k] || ''; return toast('هذا البند موجود من قبل في نفس المجموعة', 'err'); }
+    upd(i, k, v);
+  } });
+  const del = async (i) => (await ask(`تحذف البند «${cats[i].item}»؟ التقييمات القديمة يبقى فيها مثل ما هي.`)) && save(cats.filter((_, j) => j !== i), 'انحذف البند');
+  const groups = [...new Set(cats.map((c) => c.group).filter(Boolean))];
+  const gIn = h('input', { list: 'qs-cat-groups', placeholder: 'المجموعة (اختر أو اكتب جديدة)' });
+  const iIn = h('input', { placeholder: 'البند' });
+  const sIn = sel(C.SEVERITIES, '', () => {}); const tIn = sel(C.ERROR_TYPES, '', () => {});
+  const add = () => {
+    const g = gIn.value.trim(); const it = iIn.value.trim();
+    if (!g || !it) return toast('اكتب المجموعة والبند', 'err');
+    if (dupItem(g, it)) return toast('هذا البند موجود من قبل في نفس المجموعة', 'err');
+    const list = cats.map((c) => ({ ...c }));
+    const last = list.map((c) => c.group).lastIndexOf(g);
+    const row = { group: g, item: it, severity: sIn.value, type: tIn.value, active: true };
+    if (last >= 0) list.splice(last + 1, 0, row); else list.push(row);
+    save(list, 'انضاف البند');
+  };
+  const addRow = h('div', { class: 'form-grid field-green', style: 'margin-top:10px' },
+    h('label', {}, 'المجموعة', gIn, h('datalist', { id: 'qs-cat-groups' }, groups.map((g) => h('option', { value: g })))),
+    h('label', {}, 'البند', iIn), h('label', {}, 'الدرجة', sIn), h('label', {}, 'النوع', tIn),
+    h('div', {}, h('button', { class: 'btn', onclick: add }, '+ إضافة بند')));
   return h('div', { class: 'card' }, h('h2', {}, `قائمة أسباب عدم المطابقة (${cats.length})`),
-    h('div', { class: 'note' }, 'نزّل القالب، عبّه في Excel (الدرجة والنوع من قائمة منسدلة)، وارفعه. بعدها تعدّل الدرجة والنوع أو توقف بند من الجدول تحت بدون كتابة.'),
+    h('div', { class: 'note' }, 'تقدر تضيف بند من الخانات تحت، وتعدّل اسم المجموعة أو البند من الجدول، وتحذف بزر «حذف». أو نزّل القالب وعبّه في Excel وارفعه مرة وحدة.'),
     h('div', { class: 'row' }, h('button', { class: 'btn sec', onclick: template }, 'تنزيل القالب (مع القائمة الحالية)'), h('label', {}, 'رفع الملف المعبّى', fileIn)), out,
-    cats.length ? h('div', { class: 'tbl-wrap', style: 'margin-top:10px' }, table(['المجموعة', 'البند', 'الدرجة', 'النوع', 'مفعّل؟'], cats.map((c, i) => [c.group, c.item,
+    h('h3', {}, 'إضافة بند جديد'), addRow,
+    cats.length ? h('div', { class: 'tbl-wrap', style: 'margin-top:10px' }, table(['المجموعة', 'البند', 'الدرجة', 'النوع', 'مفعّل؟', ''], cats.map((c, i) => [txt(i, 'group'), txt(i, 'item'),
       sel(C.SEVERITIES, c.severity, (v) => upd(i, 'severity', v)), sel(C.ERROR_TYPES, c.type, (v) => upd(i, 'type', v)),
-      h('input', { type: 'checkbox', checked: c.active !== false, onchange: (e) => upd(i, 'active', e.target.checked) })]))) : null);
+      h('input', { type: 'checkbox', checked: c.active !== false, onchange: (e) => upd(i, 'active', e.target.checked) }),
+      h('button', { class: 'btn sec danger', onclick: () => del(i) }, 'حذف')]))) : null);
 }
 
 // «أنشئ بواسطة» ← القناة: القيم من الطلبات اللي انرفعت، والقناة من قائمة
@@ -779,7 +819,7 @@ function teamCard() {
     h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r === 'assistant' ? 'evaluator' : r) ? '✓' : ''))]))));
   return h('div', { class: 'card' }, parts);
 }
-const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', employees: 'الموظفين', users: 'الحسابات' };
+const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', editReasons: 'تعديل قائمة أسباب عدم المطابقة', employees: 'الموظفين', users: 'الحسابات' };
 
 // ------------------------------------------------ السجل
 const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };

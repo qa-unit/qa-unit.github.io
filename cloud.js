@@ -10,8 +10,8 @@ import {
   getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, documentId,
   writeBatch, serverTimestamp, FieldPath, Timestamp, connectFirestoreEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import * as C from './core.js?v=0.7';
-import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.7';
+import * as C from './core.js?v=0.8';
+import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.8';
 
 const app = initializeApp(firebaseConfig, 'qsampling');
 // مثل صفحة الحضور: الدخول ما ينحفظ في المتصفح (لو قفلت الصفحة تدخل من جديد)
@@ -28,6 +28,9 @@ const LOG_LIMIT = 3000;
 // مكان كل جدول في Firestore
 const MAPDOC = { samples: 's', pool: 'r', reviews: 'r', records: 'r', employees: 'v' };
 const part = (id) => String(id).charCodeAt(String(id).length - 1) % 4;
+// العينات: ملف اليوم الكامل (qs_samples) يقراه الإداريين بس، وكل مقيّم له نسخة من طلباته بس في qs_mine/{إيميله}/d/{اليوم}
+const SAMPLE_STAFF = ['admin', 'supervisor', 'distributor', 'leader', 'excellence', 'excLead'];
+const mainId = (id, row) => `${row.drawDate || C.todayRiyadh()}_${part(id)}`;
 const tsIso = (v) => (v instanceof Timestamp ? v.toDate().toISOString() : v || '');
 
 function friendly(e) {
@@ -54,10 +57,12 @@ export function cloudStore() {
     pool: () => C.can(me, 'importPool'),
     batches: () => C.can(me, 'importPool'),
     reviews: () => me.role !== 'evaluator',
-    logs: () => ['admin', 'supervisor', 'leader', 'assistant', 'excellence'].includes(me.role),
+    logs: () => ['admin', 'supervisor', 'leader', 'assistant', 'excellence', 'excLead'].includes(me.role),
     users: () => ['admin', 'supervisor'].includes(me.role),
     records: () => true,
   };
+  const mineOnly = () => !SAMPLE_STAFF.includes(me.role);
+  const mineColl = () => collection(db, 'qs_mine', me.id, 'd');
 
   // ---------------- قراءة
   function buildEmployees(overrides) {
@@ -83,6 +88,7 @@ export function cloudStore() {
     const up = d.updatedAt;
     if (up instanceof Timestamp && (!lastSync || up.toMillis() > lastSync.toMillis())) lastSync = up;
     if (coll === 'qs_samples') for (const [k, v] of Object.entries(d.s || {})) { data.samples[k] = v; where_['samples:' + k] = id; }
+    else if (coll === 'qs_mine') for (const [k, v] of Object.entries(d.s || {})) { data.samples[k] = v; where_['samples:' + k] = mainId(k, v); }
     else if (coll === 'qs_pool') for (const [k, v] of Object.entries(d.r || {})) { data.pool[k] = v; where_['pool:' + k] = id; }
     else if (coll === 'qs_reviews') for (const [k, v] of Object.entries(d.r || {})) { data.reviews[k] = v; where_['reviews:' + k] = id; }
     else if (coll === 'qs_records') for (const [k, v] of Object.entries(d.r || {})) { data.records[k] = v; where_['records:' + k] = id; }
@@ -96,6 +102,7 @@ export function cloudStore() {
       else if (id === 'meta') data.meta = { ...data.meta, ...(d.v || {}) };
       else if (id === 'employees') data._empOverrides = d.v || {};
       else if (id === 'dtypes') data.dtypes = d.v || [];
+      else if (id === 'mirror') data.mirrorDone = !!d.v?.done;
     }
   }
   async function readQuery(coll, q) {
@@ -109,11 +116,15 @@ export function cloudStore() {
     const [roster, sections] = await Promise.all([getDoc(doc(db, 'config', 'roster')), getDoc(doc(db, 'config', 'sections'))]);
     att = { roster: roster.exists() ? roster.data().emps || {} : {}, sections: sections.exists() ? sections.data().sections || {} : {} };
     await readQuery('qs_meta', collection(db, 'qs_meta'));
-    const jobs = [
-      readQuery('qs_samples', query(collection(db, 'qs_samples'), where(documentId(), '>=', fromDate))),
-    ];
-    // الطلبات المفتوحة من أيام أقدم (موزعة وما تقيّمت، أو عدم مطابقة مفتوحة)
-    jobs.push(readQuery('qs_samples', query(collection(db, 'qs_samples'), where('open', '==', true))));
+    const jobs = [];
+    // الطلبات من أول يوم محمّل، والمفتوحة من أيام أقدم (موزعة وما تقيّمت، أو عدم مطابقة مفتوحة)
+    if (mineOnly()) {
+      jobs.push(readQuery('qs_mine', query(mineColl(), where(documentId(), '>=', fromDate))));
+      jobs.push(readQuery('qs_mine', query(mineColl(), where('open', '==', true))));
+    } else {
+      jobs.push(readQuery('qs_samples', query(collection(db, 'qs_samples'), where(documentId(), '>=', fromDate))));
+      jobs.push(readQuery('qs_samples', query(collection(db, 'qs_samples'), where('open', '==', true))));
+    }
     if (canRead.records()) jobs.push(readQuery('qs_records', collection(db, 'qs_records')));
     if (canRead.reviews()) jobs.push(readQuery('qs_reviews', query(collection(db, 'qs_reviews'), where(documentId(), '>=', fromDate))));
     if (canRead.pool()) jobs.push(readQuery('qs_pool', query(collection(db, 'qs_pool'), where('open', '==', true))));
@@ -129,13 +140,13 @@ export function cloudStore() {
   async function sync() {
     if (!lastSync) return loadAll();
     const since = lastSync;
-    const colls = ['qs_meta', 'qs_samples'];
+    const colls = ['qs_meta', mineOnly() ? 'qs_mine' : 'qs_samples'];
     if (canRead.records()) colls.push('qs_records');
     if (canRead.reviews()) colls.push('qs_reviews');
     if (canRead.pool()) colls.push('qs_pool');
     if (canRead.batches()) colls.push('qs_batches');
     if (canRead.users()) colls.push('qs_users');
-    await Promise.all(colls.map((c) => readQuery(c, query(collection(db, c), where('updatedAt', '>', since)))));
+    await Promise.all(colls.map((c) => readQuery(c, query(c === 'qs_mine' ? mineColl() : collection(db, c), where('updatedAt', '>', since)))));
     if (canRead.logs()) await readQuery('qs_logs', query(collection(db, 'qs_logs'), where('at', '>', since), orderBy('at', 'desc'), limit(LOG_LIMIT)));
     data.employees = buildEmployees(data._empOverrides);
   }
@@ -157,7 +168,7 @@ export function cloudStore() {
 
   // ---------------- الكتابة: كل مستند يتعدل مع سطر في السجل بنفس العملية
   function docRef(tbl, id, row, ctx) {
-    if (tbl === 'samples') return ['qs_samples', `${row.drawDate || C.todayRiyadh()}_${part(id)}`];
+    if (tbl === 'samples') return ['qs_samples', mainId(id, row)];
     if (tbl === 'reviews') return ['qs_reviews', row.forDate || C.todayRiyadh()];
     if (tbl === 'records') return ['qs_records', `${row.type}_${String(row.at || C.nowIso()).slice(0, 4)}`];
     if (tbl === 'pool') {
@@ -208,6 +219,8 @@ export function cloudStore() {
         const cells = g.rows.map(([id]) => id);
         const extra = {};
         if (g.coll === 'qs_samples' || g.coll === 'qs_pool') extra.open = openFlag(g);
+        // المقيّم يشوف طلباته بس، فما يقفل ملف اليوم (يمكن فيه طلبات غيره مفتوحة)
+        if (g.coll === 'qs_samples' && mineOnly() && !extra.open) delete extra.open;
         if (g.coll === 'qs_samples') extra.day = g.id.slice(0, 10);
         if (exists) {
           const args = [];
@@ -222,6 +235,7 @@ export function cloudStore() {
         const body = g.coll === 'qs_users' ? { role: g.whole.role, name: g.whole.name || '', active: g.whole.active !== false, actingRole: g.whole.actingRole || '', actingFrom: g.whole.actingFrom || '', actingUntil: g.whole.actingUntil || '', actingBy: g.whole.actingBy || '' } : { v: clean(g.whole) };
         batch.set(ref, { ...body, ...extra, ...stamp });
       }
+      if (g.coll === 'qs_samples') mirrorWrites(batch, g, stamp);
       await batch.commit();
       for (const [id] of g.rows) where_[g.tbl + ':' + id] = g.id;
       first = false;
@@ -233,6 +247,43 @@ export function cloudStore() {
       for (const l of left) batch.set(doc(db, 'qs_logs', l.id), { ...cleanLog(l), actionId, path: '', by: me.id, byName: me.name || '', at: serverTimestamp(), iso: l.at });
       await batch.commit();
     }
+  }
+  // نسخة كل مقيّم: نفس الطلب حرف بحرف في ملفه، بنفس العملية ونفس سطر السجل
+  function mirrorWrites(batch, g, stamp) {
+    const by = new Map();
+    for (const [id, row] of g.rows) {
+      if (!row.evaluatorId) continue;
+      const k = row.evaluatorId + '|' + (row.drawDate || g.id.slice(0, 10));
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push([id, row]);
+    }
+    for (const [k, rows] of by) {
+      const [owner, day] = k.split('|');
+      const ref = doc(db, 'qs_mine', owner, 'd', day);
+      const cells = rows.map(([id]) => id);
+      const known = Object.values(data.samples).filter((s) => s.evaluatorId === owner && s.drawDate === day);
+      const all = [...known.filter((s) => !cells.includes(s.id)), ...rows.map(([, r]) => r)];
+      const open = all.some((s) => s.status !== 'evaluated' || ['open', 'sent'].includes(s.ncState) || s.needsApproval === 'pending' || s.locked);
+      if (mineOnly()) {
+        const args = [];
+        for (const [id, row] of rows) args.push(new FieldPath('s', id), clean(row));
+        for (const [f, v] of Object.entries({ cells, open, day, src: g.id, ...stamp })) args.push(f, v);
+        batch.update(ref, ...args);
+      } else {
+        batch.set(ref, { s: Object.fromEntries(rows.map(([id, row]) => [id, clean(row)])), cells, open, day, src: g.id, ...stamp }, { merge: true });
+      }
+    }
+  }
+  // مرة وحدة: نسخ الطلبات الموزعة من قبل 0.8 لملف كل مقيّم
+  async function migrateMirrors() {
+    if (me.role !== 'admin' || data.mirrorDone) return;
+    const rows = Object.values(data.samples).filter((s) => s.evaluatorId);
+    const logId = C.uid();
+    const changes = rows.map((s) => ({ tbl: 'samples', id: s.id, row: s }));
+    changes.push({ tbl: 'mirror', id: 'mirror', row: { done: true, at: C.nowIso(), count: rows.length } });
+    changes.push({ tbl: 'logs', id: logId, row: { id: logId, kind: 'settings', note: `نسخ ${rows.length} طلب موزع لملف كل مقيّم (تحديث 0.8)`, at: C.nowIso() } });
+    await write(changes, 'mirror');
+    data.mirrorDone = true;
   }
   function knownDoc(g) { return Object.entries(where_).some(([k, v]) => v === g.id && k.startsWith(g.tbl + ':')); }
   function openFlag(g) {
@@ -265,6 +316,7 @@ export function cloudStore() {
       catch (e) { await signOut(auth); throw e; }
       await loadAll();
       me.name = data.employees[me.id]?.name || me.name || me.id;
+      try { await migrateMirrors(); } catch (e) { console.warn('mirror', e); }
       await logOnly('login', 'دخول الصفحة');
       return me;
     },

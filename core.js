@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.7';
+export const VERSION = '0.8';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -26,6 +26,8 @@ export const DECISION_LIST = [DECISIONS.OK, DECISIONS.NC, DECISIONS.NA, DECISION
 export const NA_REASONS = ['إلغاء من النظام', 'إلغاء من العميل', 'بيانات ناقصة', 'تعذّر فتح الطلب تقنياً'];
 export const ERROR_TYPES = ['إجرائي', 'بشري', 'تقني'];
 export const SEVERITIES = ['Major', 'Minor', 'Obs'];
+// سبب تعديل تقييم من الأرشيف (إلزامي، من القائمة بس)
+export const EDIT_REASONS = ['خطأ في التقييم', 'نتيجة المراجعة الثانية', 'اعتراض مقبول', 'تصحيح بيانات السيرفس'];
 export const SAMPLE_TYPES = { RANDOM: 'عشوائية', DIRECTED: 'انتقائية موجهة', HOLD: 'معلقة', RESERVE: 'احتياط' };
 
 export const ROLES = {
@@ -36,6 +38,7 @@ export const ROLES = {
   assistant: 'مساعد القائد',
   evaluator: 'مقيّم',
   excellence: 'تميز العمليات',
+  excLead: 'قائد تميز العمليات',
 };
 
 // أعمدة السيرفس (الأزرق): تجي من ملف ServiceNow وقت اللصق
@@ -229,17 +232,18 @@ export const CAN = {
   decidePending: ['admin', 'supervisor', 'leader'],
   approveNA: ['admin', 'supervisor', 'leader'],
   editArchive: ['admin', 'supervisor'],
-  ncNotify: ['admin', 'supervisor', 'excellence', 'leader'],
+  ncNotify: ['admin', 'supervisor', 'excellence', 'excLead', 'leader'],
   reviewDraw: ['admin', 'supervisor', 'leader'],
   review: ['admin', 'supervisor', 'leader'],
-  excellence: ['admin', 'supervisor', 'excellence'],
-  recordCreate: ['admin', 'supervisor', 'excellence', 'leader', 'evaluator'],
+  excellence: ['admin', 'supervisor', 'excellence', 'excLead'],
+  recordCreate: ['admin', 'supervisor', 'excellence', 'excLead', 'leader', 'evaluator'],
   settings: ['admin'],
+  editReasons: ['admin', 'supervisor', 'excLead'],
   users: ['admin'],
   employees: ['admin', 'supervisor'],
-  reports: ['admin', 'supervisor', 'leader', 'excellence', 'distributor'],
-  viewLog: ['admin', 'supervisor', 'leader', 'excellence'],
-  archiveAll: ['admin', 'supervisor', 'leader', 'excellence', 'distributor'],
+  reports: ['admin', 'supervisor', 'leader', 'excellence', 'excLead', 'distributor'],
+  viewLog: ['admin', 'supervisor', 'leader', 'excellence', 'excLead'],
+  archiveAll: ['admin', 'supervisor', 'leader', 'excellence', 'excLead', 'distributor'],
 };
 // النيابة وقت الإجازة: المساعد يصير قائد، أو القائد يصير مشرف، من تاريخ إلى تاريخ
 export const ACTING_ROLES = ['leader', 'supervisor'];
@@ -578,6 +582,8 @@ export const ACTIONS = {
   editArchive(db, user, { id, data }) {
     need(user, 'editArchive');
     const s = db.samples[id]; if (!s) throw new Error('الطلب غير موجود');
+    const reason = norm(data.editReason);
+    if (!EDIT_REASONS.includes(reason)) throw new Error('اختر سبب التعديل');
     const T = tx(db, user);
     const allowed = [...SN_FIELDS.map((f) => f.key), ...EVAL_FIELDS.map((f) => f.key), 'service', 'channel', 'sampleName'];
     const before = {}; const after = {};
@@ -585,7 +591,8 @@ export const ACTIONS = {
     for (const k of allowed) if (data[k] !== undefined && norm(data[k]) !== (s[k] ?? '')) { before[k] = s[k] ?? ''; after[k] = norm(data[k]); row[k] = after[k]; }
     if (!Object.keys(after).length) return { changes: [], result: s };
     if (after.decision === DECISIONS.NC && !s.ncState) { row.ncState = 'open'; row.ncNo = nextNcNo(db, T); }
-    T.put('samples', row); T.log('edit', `تعديل ${s.caseNo}: ${Object.keys(after).join('، ')}`, { sampleId: id, before, after });
+    T.put('samples', row); const lbl = (k) => [...SN_FIELDS, ...EVAL_FIELDS].find((f) => f.key === k)?.label || ({ service: 'الخدمة', channel: 'القناة', sampleName: 'اسم العينة' })[k] || k;
+    T.log('edit', `تعديل ${s.caseNo} (${reason}): ${Object.keys(after).map(lbl).join('، ')}`, { sampleId: id, reason, before, after });
     return { changes: T.changes, result: row };
   },
 
@@ -669,13 +676,30 @@ export const ACTIONS = {
     const T = tx(db, user);
     const sum = ((settings.weights || db.settings.weights) || []).reduce((a, w) => a + Number(w.pct || 0), 0);
     if (Math.round(sum) !== 100) throw new Error(`مجموع الأوزان لازم يكون 100 (الحين ${sum})`);
-    T.setDoc('settings', { ...db.settings, ...settings });
-    T.log('settings', 'تعديل الإعدادات');
+    const prevS = db.settings || {};
+    T.setDoc('settings', { ...prevS, ...settings });
+    const { before, after, keys } = diffVals(prevS, settings);
+    T.log('settings', `تعديل الإعدادات${keys.length ? ': ' + keys.join('، ') : ''}`, { before, after });
     return { changes: T.changes, result: db.settings };
   },
   saveLists(db, user, { lists }) {
-    need(user, 'settings');
-    const T = tx(db, user); T.setDoc('lists', { ...db.lists, ...lists }); T.log('settings', 'تعديل القوائم');
+    // قائمة أسباب عدم المطابقة: رئيس الوحدة والمشرف وقائد تميز العمليات. باقي القوائم: رئيس الوحدة
+    need(user, Object.keys(lists || {}).every((k) => k === 'categories') ? 'editReasons' : 'settings');
+    const T = tx(db, user); const prevL = db.lists || {}; T.setDoc('lists', { ...prevL, ...lists });
+    // في السجل: وش انضاف ووش انحذف ووش تغير في قائمة أسباب عدم المطابقة
+    if (lists.categories) {
+      const key = (c) => `${c.group} — ${c.item}`; const show = (c) => `${key(c)} (${c.severity || '—'}، ${c.type || '—'}${c.active === false ? '، موقوف' : ''})`;
+      const old = new Map((prevL.categories || []).map((c) => [key(c), c])); const now = new Map(lists.categories.map((c) => [key(c), c]));
+      const added = [...now.keys()].filter((k) => !old.has(k)); const removed = [...old.keys()].filter((k) => !now.has(k));
+      const changed = [...now.keys()].filter((k) => old.has(k) && show(old.get(k)) !== show(now.get(k)));
+      const parts = [added.length && `إضافة ${added.length}`, removed.length && `حذف ${removed.length}`, changed.length && `تعديل ${changed.length}`].filter(Boolean);
+      T.log('settings', `قائمة أسباب عدم المطابقة: ${parts.join('، ') || 'بدون تغيير'}`, {
+        before: Object.fromEntries([...removed, ...changed].slice(0, 200).map((k) => [k, show(old.get(k))])),
+        after: Object.fromEntries([...added, ...changed].slice(0, 200).map((k) => [k, show(now.get(k))])) });
+    } else {
+      const { before, after, keys } = diffVals(prevL, lists);
+      T.log('settings', `تعديل القوائم${keys.length ? ': ' + keys.join('، ') : ''}`, { before, after });
+    }
     return { changes: T.changes, result: db.lists };
   },
   // استيراد الموظفين: لصق من صفحة الحضور (الاسم، الإيميل، الفريق، الدور)
@@ -792,6 +816,16 @@ export function viewFor(db, user) {
     me: user, settings: db.settings, lists: db.lists, employees: db.employees, presence: db.presence, dtypes: db.dtypes || [],
     users: can(user, 'users') ? db.users : {}, samples, reviews, records, pool, batches: can(user, 'importPool') ? db.batches : {}, logs,
   };
+}
+// الفرق بين القيم قبل وبعد (للسجل)
+function diffVals(prev, next) {
+  const before = {}, after = {}, keys = [];
+  const txt = (v) => (v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  for (const [k, v] of Object.entries(next || {})) {
+    if (txt(prev?.[k]) === txt(v)) continue;
+    keys.push(k); before[k] = txt(prev?.[k]).slice(0, 500); after[k] = txt(v).slice(0, 500);
+  }
+  return { before, after, keys };
 }
 function pick(o, keys) { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; }
 function blind(s) { const r = { ...s }; for (const f of EVAL_FIELDS) delete r[f.key]; delete r.evaluatorId; delete r.evaluatorName; r.blind = true; return r; }
