@@ -10,8 +10,8 @@ import {
   getFirestore, doc, getDoc, getDocs, collection, query, where, orderBy, limit, documentId,
   writeBatch, serverTimestamp, FieldPath, Timestamp, connectFirestoreEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import * as C from './core.js?v=0.13';
-import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.13';
+import * as C from './core.js?v=0.14';
+import { firebaseConfig, ALLOWED_EMAIL_DOMAIN } from './config.js?v=0.14';
 
 const app = initializeApp(firebaseConfig, 'qsampling');
 // مثل صفحة الحضور: الدخول ما ينحفظ في المتصفح (لو قفلت الصفحة تدخل من جديد)

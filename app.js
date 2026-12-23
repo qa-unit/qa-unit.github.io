@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.13';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.13';
-import { buildXlsx, download } from './xlsx.js?v=0.13';
-import { demoPaste } from './demo.js?v=0.13';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.13';
+import * as C from './core.js?v=0.14';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.14';
+import { buildXlsx, download } from './xlsx.js?v=0.14';
+import { demoPaste } from './demo.js?v=0.14';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.14';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -274,19 +274,21 @@ function tabDraw() {
   const ratios = evaluators.map((e) => { ratioIn[e.id] = h('input', { type: 'number', min: 0, max: 100, style: 'width:70px', placeholder: '٪' }); return h('label', { class: 'chk' }, e.name, ratioIn[e.id]); });
   const chosen = () => boxes.map((b) => b.querySelector('input')).filter((i) => i.checked).map((i) => i.value);
   const total = h('input', { type: 'number', min: 0, style: 'width:110px' });
+  const dirN = h('input', { type: 'number', min: 0, style: 'width:110px', placeholder: 'كل المتاح' });
+  const dirVal = () => (dirN.value === '' ? null : Number(dirN.value));
   const syncTotal = () => { total.value = chosen().length * st.perEvaluator; };
   boxes.forEach((b) => b.querySelector('input').addEventListener('change', syncTotal)); syncTotal();
   const out = h('div');
   const preview = async () => {
-    const r = await run(() => act('draw', { date: d, evaluators: chosen(), total: Number(total.value), preview: true }), null, { reload: false });
+    const r = await run(() => act('draw', { date: d, evaluators: chosen(), total: Number(total.value), directed: dirVal(), preview: true }), null, { reload: false });
     if (!r) return;
-    out.replaceChildren(h('div', { class: 'note' }, `المعلقة: ${r.holds} — العشوائية: ${r.random} — الانتقائية: ${r.directed} — الاحتياط: ${r.reserve}`, r.shortfall ? h('b', { class: 'err' }, ` — نقص ${r.shortfall} (المخزون ما يكفي)`) : ''),
+    out.replaceChildren(h('div', { class: 'note' }, `المعلقة: ${r.holds} — العامة: ${r.random} — الانتقائية الموجهة: ${r.directed} — الاحتياط: ${r.reserve}`, r.shortfall ? h('b', { class: 'err' }, ` — نقص ${r.shortfall} (المخزون ما يكفي)`) : ''),
       table(['الخدمة والقناة', 'الوزن', 'المخطط', 'ينسحب', 'المتوفر'], r.cells.map((c) => { const [s, ch] = c.cell.split('|'); return [`${svcName(s)} ${ch === '*' ? '' : '— ' + ch}`, c.pct + '%', c.planned, c.drawn, c.available]; })));
   };
-  const autoDrawIntro = () => h('div', { class: 'note' }, `الترتيب: المعلقة أكثر من ${st.holdMinDays} أيام (الأقدم أول) ← العشوائية بالأوزان (${st.randomShare}%) ← الانتقائية الموجهة (${100 - st.randomShare}%) ← احتياط ${st.reservePerEvaluator} لكل مقيّم. الطلب ما يدخل العينة أكثر من ${st.maxPerYear} مرات بالسنة.`);
-  const autoDrawRow = () => h('div', {}, h('div', { class: 'row' }, h('label', {}, `العدد الكلي (الحاضرين × ${st.perEvaluator})`, total),
+  const autoDrawIntro = () => h('div', { class: 'note' }, `الترتيب: المعلقة كلها (الأقدم أول) ← الانتقائية الموجهة المعتمدة ← العينة العامة بالأوزان للباقي ← احتياط ${st.reservePerEvaluator} لكل مقيّم. ما فيه نسبة ثابتة، وكله داخل المستهدف. الطلب ما يدخل العينة أكثر من ${st.maxPerYear} مرات بالسنة.`);
+  const autoDrawRow = () => h('div', {}, h('div', { class: 'row' }, h('label', {}, `العدد الكلي (الحاضرين × ${st.perEvaluator})`, total), h('label', {}, 'عدد الانتقائية الموجهة (فاضي = كل المتاح)', dirN),
       h('button', { class: 'btn sec', onclick: preview }, 'معاينة'),
-      h('button', { class: 'btn gold', onclick: async () => (await ask('تسحب العينة الحين؟')) && run(() => act('draw', { date: d, evaluators: chosen(), total: Number(total.value) }), (r) => `انسحب ${r.total - r.shortfall} + احتياط ${r.reserve}`) }, 'سحب العينة')), out);
+      h('button', { class: 'btn gold', onclick: async () => (await ask('تسحب العينة الحين؟')) && run(() => act('draw', { date: d, evaluators: chosen(), total: Number(total.value), directed: dirVal() }), (r) => `انسحب ${r.total - r.shortfall} + احتياط ${r.reserve}`) }, 'سحب العينة')), out);
   const lastDraw = Object.values(S.view.batches).filter((b) => b.kind === 'draw' && b.date === d).sort((a, b) => b.at.localeCompare(a.at))[0];
   const unassigned = lastDraw ? Object.values(S.view.samples).filter((s) => s.drawId === lastDraw.id && !s.evaluatorId).length : 0;
   const dirSamples = lastDraw ? Object.values(S.view.samples).filter((s) => s.drawId === lastDraw.id && !s.evaluatorId && s.sampleType === C.SAMPLE_TYPES.DIRECTED) : [];
@@ -389,7 +391,7 @@ function evalDialog(s, { archiveEdit = false } = {}) {
     h('label', { class: 'field-green' }, 'سبب عدم المطابقة', reason), h('label', { class: 'field-green' }, 'نوع الخطأ', etype), h('label', { class: 'field-green' }, 'الدرجة', sev),
     h('label', { class: 'field-green' }, 'نوع المرجع (إلزامي)', h('select', { name: 'refType' }, h('option', { value: '' }, '— تعميم أو تعليمات العمل —'), C.REF_TYPES.map((t) => h('option', { selected: s.refType === t }, t)))),
     h('label', { class: 'field-green' }, 'رقم المرجع (إلزامي)', (() => { const i = inp('refId', 'رقم التعميم أو تعليمات العمل، أو «لا يوجد»'); i.setAttribute('list', 'libList'); return i; })(),
-      h('div', { class: 'muted' }, 'إذا الخطأ ما له تعميم ولا تعليمات عمل اكتب «لا يوجد»، ويكون نوع الخطأ «إجرائي».'),
+      h('div', { class: 'muted' }, 'إذا الخطأ ما له تعميم ولا تعليمات عمل اكتب «لا يوجد»، ويكون نوع الخطأ «إجرائي». والخطأ الإجرائي يُحال لدعم الإجراءات.'),
       h('datalist', { id: 'libList' }, h('option', { value: C.NO_REF }, 'ما له مرجع'), Object.values(S.view.records || {}).filter((r) => r.type === 'library' && r.state === 'ساري').map((r) => h('option', { value: r.refId }, r.title || '')))),
     h('label', { class: 'field-green' }, 'وصف عدم المطابقة', ta('ncDesc')), h('label', { class: 'field-green' }, 'البيانات المراد تصحيحها', ta('toCorrect')));
   const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
@@ -491,8 +493,8 @@ function tabNc() {
     h('div', { class: 'card' }, h('h2', {}, 'حالات عدم المطابقة'),
       h('div', { class: 'row' }, h('label', {}, 'الحالة', h('select', { onchange: (e) => { F.state = e.target.value; renderTab(); } }, h('option', { value: '' }, 'الكل'), Object.entries(NC_STATE).map(([k, t]) => h('option', { value: k, selected: F.state === k }, t)))),
         can('ncNotify') ? h('button', { class: 'btn gold', onclick: () => picks.size ? run(() => act('ncNotify', { ids: [...picks] }), (r) => `تبلّغ ${r.sent}`) : toast('أشّر على الحالات أول', true) }, 'تبليغ عدم المطابقة بالمؤشر عليه') : null,
-        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'نوع المرجع', 'رقم المرجع', 'الحالة', 'تاريخ التبليغ'],
-          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, s.refType || '', s.refId || '', NC_STATE[s.ncState], s.ncSentAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
+        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'نوع المرجع', 'رقم المرجع', 'يُحال لدعم الإجراءات', 'الحالة', 'تاريخ التبليغ'],
+          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, s.refType || '', s.refId || '', s.errorType === 'إجرائي' ? 'نعم' : '', NC_STATE[s.ncState], s.ncSentAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
       table(['', 'رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'السبب', 'التصحيح المطلوب', 'النوع', 'المرجع', 'الحالة', 'التبليغ'],
         rows.map((s) => [can('ncNotify') && s.ncState === 'open' ? h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(s.id) : picks.delete(s.id)) }) : '',
           s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.toCorrect || s.ncDesc, s.errorType, refText(s), NC_STATE[s.ncState], s.ncSentAt || '']))));
@@ -505,20 +507,36 @@ function tabReview() {
   const revs = Object.values(S.view.reviews);
   const open = revs.filter((r) => r.state === 'open' && canReview(r));
   const done = revs.filter((r) => r.state === 'done');
-  const drawnDays = new Set(revs.map((r) => r.forDate));
+  const drawnDays = new Set(revs.filter((r) => r.kind !== 'targeted').map((r) => r.forDate));
   const evalDays = [...new Set(Object.values(S.view.samples).filter((s) => s.status === 'evaluated' && s.closedDate).map((s) => s.closedDate))].sort().reverse();
   const day = h('input', { type: 'date', value: evalDays.find((d) => !drawnDays.has(d)) || C.prevWorkDay(today()) });
   const byEval = {};
-  for (const r of done) { if (!r.evaluatorId || S.view.samples[r.sampleId]?.inquirySince) continue; const e = (byEval[r.evaluatorId] ||= { n: 0, a: 0 }); e.n++; if (r.agree || r.finalAgree) e.a++; }
+  for (const r of done) { if (!r.evaluatorId || S.view.samples[r.sampleId]?.inquirySince) continue; const e = (byEval[r.evaluatorId] ||= { n: 0, a: 0, t: 0, ta: 0 });
+    if (r.kind === 'targeted') { e.t++; if (r.agree || r.finalAgree) e.ta++; } else { e.n++; if (r.agree || r.finalAgree) e.a++; } }
   return h('div', {},
     can('reviewDraw') ? h('div', { class: 'card' }, h('h2', {}, 'سحب المراجعة الثانية'),
       h('div', { class: 'note' }, `الصبح على تقييمات أمس: القائد ${st.reviewLeaderPct}% والمشرف ${st.reviewSupervisorPct}%، بدون تكرار. الطلب المسحوب ينقفل لين تخلص مراجعته، والمراجع ما يشوف قرار المقيّم ولا اسمه.`),
       h('div', { class: 'row' }, h('label', {}, 'تقييمات يوم', day), h('button', { class: 'btn gold', onclick: () => run(() => act('reviewDraw', { date: day.value }), (r) => `انسحب: قائد ${r.leader}، مشرف ${r.supervisor} من ${r.total}`) }, 'سحب'))) : null,
+    can('reviewDraw') ? targetCard() : null,
     can('review') ? disputeCard() : null,
     h('div', { class: 'card' }, h('h2', {}, `بانتظار مراجعتي (${open.length})`),
-      open.length ? table(['يوم التقييم', 'رقم الحالة', 'المستوى', ''], open.map((r) => [r.forDate, r.caseNo, r.level === 'leader' ? 'القائد' : 'المشرف', h('button', { class: 'btn', onclick: () => reviewDialog(r) }, 'راجع')])) : h('div', { class: 'muted' }, 'ما فيه شي.')),
+      open.length ? table(['يوم التقييم', 'رقم الحالة', 'المستوى', 'النوع', ''], open.map((r) => [r.forDate, r.caseNo, r.level === 'leader' ? 'القائد' : 'المشرف', r.kind === 'targeted' ? 'موجهة لمقيّم' : 'عشوائية', h('button', { class: 'btn', onclick: () => reviewDialog(r) }, 'راجع')])) : h('div', { class: 'muted' }, 'ما فيه شي.')),
     ['admin', 'supervisor'].includes(S.view.me.role) ? h('div', { class: 'card' }, h('h2', {}, 'نسبة الاتفاق لكل مقيّم'),
-      Object.keys(byEval).length ? table(['المقيّم', 'المراجَع', 'متفق', 'النسبة'], Object.entries(byEval).map(([id, e]) => [empName(id), e.n, e.a, Math.round(e.a / e.n * 100) + '%'])) : h('div', { class: 'muted' }, 'ما فيه مراجعات مكتملة.')) : null);
+      h('div', { class: 'muted' }, 'النسبة من المراجعة العشوائية بس. المراجعة الموجهة لمقيّم معين تنعرض لحالها.'),
+      Object.keys(byEval).length ? table(['المقيّم', 'المراجَع (عشوائي)', 'متفق', 'النسبة', 'موجهة', 'متفق (موجهة)'], Object.entries(byEval).map(([id, e]) => [empName(id), e.n, e.a, e.n ? Math.round(e.a / e.n * 100) + '%' : '—', e.t, e.t ? e.ta : '—'])) : h('div', { class: 'muted' }, 'ما فيه مراجعات مكتملة.')) : null);
+}
+// 0.14: مراجعة موجهة: القائد أو المشرف يختار مقيّم معين ويراجع طلباته
+function targetCard() {
+  const me = S.view.me;
+  const evs = Object.values(S.view.employees).filter((e) => e.active !== false && e.evaluates && e.id !== me.employeeId).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const who = h('select', {}, h('option', { value: '' }, '— اختر المقيّم —'), evs.map((e) => h('option', { value: e.id }, e.name)));
+  const day = h('input', { type: 'date', value: C.prevWorkDay(today()) });
+  const cnt = h('input', { type: 'number', min: 1, value: 5, style: 'width:80px' });
+  const all = h('input', { type: 'checkbox' });
+  return h('div', { class: 'card' }, h('h2', {}, 'مراجعة مقيّم معين'),
+    h('div', { class: 'note' }, 'تختار مقيّم ويوم، وتنسحب لك طلباته اللي قيّمها ذاك اليوم وتراجعها بنفسك (قراره يبقى مخفي عنك لين تحفظ). تنحسب من ضمن حصتك (القائد 10% والمشرف 5%)، والسحب العشوائي ياخذ الباقي. يفضل تسويها قبل سحب المراجعة العشوائية. إذا اختلفت معه يمشي نفس مسار الاعتراض.'),
+    h('div', { class: 'row' }, h('label', {}, 'المقيّم', who), h('label', {}, 'تقييمات يوم', day), h('label', {}, 'كم طلب', cnt), h('label', { class: 'chk' }, all, ' كل طلباته'),
+      h('button', { class: 'btn gold', onclick: () => { if (!who.value) return toast('اختر المقيّم', true); run(() => act('reviewTarget', { evaluatorId: who.value, date: day.value, count: Number(cnt.value), all: all.checked }), (r) => `انسحب ${r.count} من ${r.of} للمراجعة${r.capped ? '، ووقف عند حصتك لهاليوم' : ''}. الباقي من حصتك: ${r.left}`); } }, 'سحب طلباته للمراجعة')));
 }
 function reviewDialog(r) {
   const s = S.view.samples[r.sampleId] || {};
@@ -704,7 +722,7 @@ function tabReports() {
       h('button', { class: 'btn', onclick: exportX }, 'تصدير Excel'))),
     h('div', { class: 'grid' }, kpi('المقيّم', R.evaluated), kpi('نسبة المطابقة (بدون الانتقائية)', fmtPct(R.conformRate)), kpi('حالات عدم المطابقة', R.nc.total), kpi('ما تبلّغت', R.nc.open),
       kpi('متوسط أيام التبليغ', R.nc.avgNotifyDays ?? '—'), kpi('معلقة ما تقيّمت', R.holdsOpen), kpi('اتفاق المراجعة الثانية', R.review.rate == null ? '—' : R.review.rate + '%'), kpi('بانتظار مستند', R.waiting.length),
-      kpi('خلافات المراجعة الثانية', R.review.differ), kpi('اعتراضات (مفتوحة)', `${R.review.objections} (${R.review.objectionsOpen})`), kpi('انقلبت لصالح المقيّم', R.review.overturned),
+      kpi('خلافات المراجعة الثانية', R.review.differ), kpi('مراجعة موجهة (متفق)', `${R.review.targeted} (${R.review.targetedAgree})`), kpi('اعتراضات (مفتوحة)', `${R.review.objections} (${R.review.objectionsOpen})`), kpi('انقلبت لصالح المقيّم', R.review.overturned),
       kpi('استفسارات دعم الإجراءات (متأخرة)', `${R.review.inquiries} (${R.review.inquiriesLate})`), kpi('غير مطابق بدون مرجع («لا يوجد»)', R.noRef)),
     h('div', { class: 'card' }, h('h2', {}, 'المقيّمين (أخضر ≥ ' + S.view.settings.statusGreen + '%، أصفر ≥ ' + S.view.settings.statusYellow + '%، أحمر أقل)'),
       table(['', 'المقيّم', 'المنجز', 'مطابق', 'غير مطابق', 'غير قابل', 'أيام', 'المتوسط اليومي', 'من المستهدف'], R.evaluators.map((e) => [h('span', { class: 'light ' + e.light }), e.name, e.done, e.ok, e.nc, e.na, e.days, e.avg, e.pct + '%']))),
@@ -720,8 +738,7 @@ function tabSettings() {
     const num = (k, label) => h('label', {}, label, h('input', { type: 'number', value: st[k], onchange: (e) => (st[k] = Number(e.target.value)) }));
     const wRows = st.weights.map((w, i) => [svcName(w.service) + ` (${w.service})`, w.channel === '*' ? 'كل القنوات' : w.channel, h('input', { type: 'number', value: w.pct, style: 'width:80px', onchange: (e) => (st.weights[i].pct = Number(e.target.value)) })]);
     parts.push(h('div', { class: 'card' }, h('h2', {}, 'أرقام الخطة'),
-      h('div', { class: 'row' }, num('perEvaluator', 'المستهدف اليومي لكل مقيّم'), num('reservePerEvaluator', 'احتياط لكل مقيّم'), num('randomShare', 'نسبة العشوائية من غير المعلقة'),
-        num('holdMinDays', 'المعلق يدخل بعد (أيام)'), num('maxPerYear', 'أقصى مرات للطلب بالسنة'), num('pendingDocDays', 'مهلة بانتظار مستند (أيام عمل)'), num('inquiryDays', 'مهلة رد دعم الإجراءات على الاعتراض (أيام عمل)'),
+      h('div', { class: 'row' }, num('perEvaluator', 'المستهدف اليومي لكل مقيّم'), num('reservePerEvaluator', 'احتياط لكل مقيّم'),  num('maxPerYear', 'أقصى مرات للطلب بالسنة'), num('pendingDocDays', 'مهلة بانتظار مستند (أيام عمل)'), num('inquiryDays', 'مهلة رد دعم الإجراءات على الاعتراض (أيام عمل)'),
         num('reviewLeaderPct', 'المراجعة الثانية: القائد ٪'), num('reviewSupervisorPct', 'المراجعة الثانية: المشرف ٪'), num('statusGreen', 'أخضر من ٪'), num('statusYellow', 'أصفر من ٪'),
         h('label', {}, 'مصادقة القائد على غير مطابق', h('select', { onchange: (e) => (st.ncConfirmScope = e.target.value) }, Object.entries(C.NC_CONFIRM_SCOPES).map(([k, t]) => h('option', { value: k, selected: (st.ncConfirmScope || 'all') === k }, t)))),
         num('ncConfirmDays', 'مهلة المصادقة (أيام عمل)')),
@@ -1011,7 +1028,7 @@ function teamCard() {
     h('div', { class: 'tbl-wrap' }, table(['الإجراء', ...Object.values(C.ROLES)], Object.entries(PERM_NAMES).map(([k, t]) => [t, ...Object.keys(C.ROLES).map((r) => (C.CAN[k].includes(r === 'assistant' ? 'evaluator' : r) ? '✓' : ''))]))));
   return h('div', { class: 'card' }, parts);
 }
-const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', confirmNC: 'المصادقة على غير مطابق', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية', disputeInquiry: 'استفسار اعتراض لدعم الإجراءات', disputeDecide: 'قرار جلسة المعايرة', addReason: 'إضافة سبب مرفوع لقائمة الأسباب', approveReason: 'موافقة على سبب جديد', setCover: 'تحديد من يغطي المشرف', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', editReasons: 'تعديل قائمة أسباب عدم المطابقة', employees: 'الموظفين', users: 'الحسابات' };
+const PERM_NAMES = { importPool: 'رفع طلبات السيرفس', draw: 'سحب العينة', assign: 'التوزيع على المقيّمين', presence: 'تحديد الحاضرين', evaluate: 'التقييم', decidePending: 'قرار «بانتظار مستند»', approveNA: 'اعتماد «غير قابل» للمكتمل', confirmNC: 'المصادقة على غير مطابق', editArchive: 'تعديل الأرشيف', ncNotify: 'تبليغ عدم المطابقة', reviewDraw: 'سحب المراجعة الثانية', review: 'المراجعة الثانية (والموجهة لمقيّم معين)', disputeInquiry: 'استفسار اعتراض لدعم الإجراءات', disputeDecide: 'قرار جلسة المعايرة', addReason: 'إضافة سبب مرفوع لقائمة الأسباب', approveReason: 'موافقة على سبب جديد', setCover: 'تحديد من يغطي المشرف', reports: 'التقارير', viewLog: 'سجل العمليات', settings: 'الإعدادات', editReasons: 'تعديل قائمة أسباب عدم المطابقة', employees: 'الموظفين', users: 'الحسابات' };
 
 // ------------------------------------------------ السجل
 const KIND = { login: 'دخول', logout: 'خروج', self: 'كلمة المرور', import: 'رفع الطلبات', pool: 'المخزون', presence: 'الحضور', draw: 'سحب', assign: 'توزيع', eval: 'تقييم', pending: 'بانتظار مستند', approveNA: 'اعتماد', edit: 'تعديل الأرشيف', ncConfirm: 'مصادقة عدم المطابقة', nc: 'عدم مطابقة', review: 'مراجعة ثانية', settings: 'إعدادات', employees: 'موظفين', user: 'صلاحيات', acting: 'نيابة', directed: 'أنواع الانتقائية', excellence: 'تميز العمليات', part: 'تابع' };

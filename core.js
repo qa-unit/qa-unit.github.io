@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.13';
+export const VERSION = '0.14';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -117,8 +117,6 @@ export function defaultSettings() {
     unitName: 'وحدة جودة التصرفات',
     perEvaluator: 50,          // المستهدف اليومي لكل مقيّم
     reservePerEvaluator: 3,    // احتياط لكل مقيّم
-    randomShare: 80,           // نسبة العينة العشوائية من غير المعلقة (الباقي انتقائية موجهة)
-    holdMinDays: 3,            // المعلق أكثر من كذا يوم يدخل العينة
     maxPerYear: 2,             // أقصى عدد مرات يدخل فيها الطلب العينة بالسنة
     pendingDocDays: 2,         // مهلة «بانتظار مستند» (أيام عمل)
     inquiryDays: 2,            // مهلة رد دعم الإجراءات على استفسار الاعتراض (للقياس)
@@ -200,6 +198,14 @@ function applyNc(db, T, s, row, decision) {
   row.counted = true;
 }
 // حالة رد المقيّم: pending ينتظر، agree موافق، object يعترض، auto ما رد بالمهلة = موافق
+// حصة المراجعة الثانية ليوم معين: 10% للقائد و5% للمشرف من تقييمات اليوم، والمستخدم منها (موجهة أو عشوائية)
+export function reviewQuota(db, day) {
+  const st = db.settings;
+  const done = Object.values(db.samples).filter((s) => s.status === 'evaluated' && s.closedDate === day && s.counted !== false).length;
+  const rv = Object.values(db.reviews).filter((r) => r.forDate === day);
+  const lq = Math.min(done, Math.ceil(done * st.reviewLeaderPct / 100)); const sq = Math.min(Math.max(0, done - lq), Math.ceil(done * st.reviewSupervisorPct / 100));
+  return { done, leader: { quota: lq, used: rv.filter((r) => r.level === 'leader').length }, supervisor: { quota: sq, used: rv.filter((r) => r.level === 'supervisor').length } };
+}
 // المشرف بإجازة = فيه أحد مشرف بالنيابة اليوم
 export function supervisorAway(db, day = todayRiyadh()) { return Object.values(db.users || {}).some((u) => u.actingRole === 'supervisor' && isActing(u, day)); }
 const catKeyC = (c) => `${c.group} — ${c.item}`;
@@ -384,7 +390,7 @@ export const ACTIONS = {
   },
 
   // السحب: المعلقة أولاً، ثم العشوائية بالأوزان، ثم الانتقائية الموجهة، ثم الاحتياط
-  draw(db, user, { date, total, evaluators, preview = false, seed }) {
+  draw(db, user, { date, total, evaluators, preview = false, seed, directed = null }) {
     need(user, 'draw');
     const st = db.settings; const T = tx(db, user);
     const rnd = rng(seed ?? Date.now());
@@ -410,10 +416,9 @@ export const ACTIONS = {
     const picked = []; const pickedCase = new Set();
     const take = (p, type, cell) => { if (pickedCase.has(p.caseNo)) return false; pickedCase.add(p.caseNo); picked.push({ p, type, cell }); return true; };
 
-    // 1) المعلقة: أكثر من holdMinDays، الأقدم أولاً، مرة لكل طلب وسبب
+    // 1) المعلقة: كلها من الأقدم للأحدث (بدون شرط أيام)، مرة لكل طلب وسبب
     const holds = avail.filter((p) => p.isHold && !usedHold.has(p.caseNo + '|' + (p.holdReason || '')))
       .map((p) => ({ p, since: p.holdSinceYmd || p.createdAtYmd || date }))
-      .filter((x) => daysBetween(x.since, date) > st.holdMinDays)
       .sort((a, b) => a.since.localeCompare(b.since));
     // لو فيه مختصين معلقة: ما ينسحب من المعلقة أكثر من حصة المختصين الحاضرين، والباقي عشوائي لباقي الفريق
     const holdTeam = Object.values(db.employees).filter((e) => e.holdSpec && e.active !== false);
@@ -426,7 +431,9 @@ export const ACTIONS = {
     const directedPool = shuffle(avail.filter((p) => p.kind === 'directed' && !p.isHold), rnd);
     const dirTeam = Object.values(db.employees).filter((e) => e.dirSpec && e.active !== false);
     const dirCap = dirTeam.length ? evIds.filter((id) => db.employees[id]?.dirSpec).length * st.perEvaluator : Infinity;
-    const directedTarget = directedPool.length ? Math.min(dirCap, Math.round(rest * (100 - st.randomShare) / 100)) : 0;
+    // 0.14: بدون نسبة ثابتة: الانتقائية الموجهة المعتمدة كلها تدخل ضمن المستهدف (أو العدد اللي يحدده التوزيع)، والباقي عام بالأوزان
+    const wantDir = directed === null || directed === '' || directed === undefined ? directedPool.length : Math.max(0, Math.floor(Number(directed) || 0));
+    const directedTarget = Math.min(dirCap, rest, directedPool.length, wantDir);
     let randomTarget = rest - directedTarget;
     const general = avail.filter((p) => p.kind !== 'directed' && !p.isHold);
     const cells = st.weights.filter((w) => w.pct > 0).map((w) => ({
@@ -734,12 +741,15 @@ export const ACTIONS = {
     const day = date || prevWorkDay(todayRiyadh());
     // كل تقييمات اليوم (المعلقة داخلة)، إلا «غير قابل» اللي ما ينحسب
     const done = Object.values(db.samples).filter((s) => s.status === 'evaluated' && s.closedDate === day && s.counted !== false);
-    if (Object.values(db.reviews).some((r) => r.forDate === day)) throw new Error('المراجعة الثانية لهذا اليوم مسحوبة من قبل');
+    if (Object.values(db.reviews).some((r) => r.forDate === day && r.kind !== 'targeted')) throw new Error('المراجعة الثانية لهذا اليوم مسحوبة من قبل');
     const rnd = rng(seed ?? hash(day));
     const pool = shuffle(done.filter((s) => !s.locked), rnd);
     // تقريب لأعلى عشان لو العدد قليل ما تطلع الحصة صفر
-    const nL = Math.min(done.length, Math.ceil(done.length * st.reviewLeaderPct / 100));
-    const nS = Math.min(done.length - nL, Math.ceil(done.length * st.reviewSupervisorPct / 100));
+    // 0.14: المراجعة الموجهة لمقيّم معين تنحسب من ضمن نسبة القائد والمشرف، فالعشوائي ياخذ الباقي
+    const q = reviewQuota(db, day);
+    const nL = Math.max(0, Math.min(done.length, q.leader.quota - q.leader.used));
+    const nS = Math.max(0, Math.min(done.length - nL, q.supervisor.quota - q.supervisor.used));
+    if (!nL && !nS && done.length) throw new Error('نسبة المراجعة لهاليوم مستخدمة كاملة في المراجعة الموجهة');
     const out = [];
     pool.slice(0, nL).forEach((s) => out.push({ s, level: 'leader' }));
     pool.slice(nL, nL + nS).forEach((s) => out.push({ s, level: 'supervisor' }));
@@ -749,6 +759,31 @@ export const ACTIONS = {
     }
     T.log('review', `سحب المراجعة الثانية لتقييمات ${day}: قائد ${nL}، مشرف ${nS} من ${done.length}`);
     return { changes: T.changes, result: { day, total: done.length, leader: nL, supervisor: nS } };
+  },
+  // 0.14: مراجعة موجهة: القائد أو المشرف يختار مقيّم معين ويراجع طلباته (فوق المراجعة العشوائية 10% و5%)
+  reviewTarget(db, user, { evaluatorId, date, count = 5, all = false, seed }) {
+    need(user, 'reviewDraw');
+    const ev = normKey(evaluatorId); if (!ev) throw new Error('اختر المقيّم');
+    if (user.employeeId && normKey(user.employeeId) === ev) throw new Error('ما تراجع تقييماتك أنت');
+    const day = toYmd(date) || prevWorkDay(todayRiyadh());
+    const reviewed = new Set(Object.values(db.reviews).map((r) => r.sampleId));
+    const cand = Object.values(db.samples).filter((s) => s.evaluatorId === ev && s.status === 'evaluated' && s.closedDate === day && s.counted !== false && !s.locked && !reviewed.has(s.id));
+    if (!cand.length) throw new Error('ما فيه تقييمات لهالمقيّم في هاليوم (أو كلها انسحبت للمراجعة من قبل)');
+    const level = user.role === 'leader' ? 'leader' : 'supervisor';
+    // من ضمن النسبة: ما يتعدى الباقي من حصة القائد (10%) أو المشرف (5%) لهاليوم
+    const q = reviewQuota(db, day)[level]; const left = q.quota - q.used;
+    if (left <= 0) throw new Error(`حصة ${level === 'leader' ? 'القائد' : 'المشرف'} من المراجعة لهاليوم مستخدمة كاملة (${q.quota})`);
+    const want = all ? cand.length : Math.max(1, Math.floor(Number(count) || 0));
+    const n = Math.min(cand.length, want, left);
+    const pick = shuffle(cand, rng(seed ?? hash(day + ev + Date.now()))).slice(0, n);
+    const T = tx(db, user);
+    for (const s of pick) {
+      T.put('samples', { ...s, locked: true });
+      T.put('reviews', { id: uid(), forDate: day, sampleId: s.id, caseNo: s.caseNo, level, kind: 'targeted', targetBy: user.id, originalDecision: s.decision, evaluatorId: s.evaluatorId, state: 'open', drawnAt: nowIso() });
+    }
+    const name = db.employees[ev]?.name || ev;
+    T.log('review', `مراجعة موجهة (${level === 'leader' ? 'القائد' : 'المشرف'}): ${n} من تقييمات ${name} يوم ${day}`, { evaluatorId: ev });
+    return { changes: T.changes, result: { day, count: n, of: cand.length, left: left - n, capped: n < Math.min(cand.length, want) } };
   },
   // المراجع يقيّم بنفسه. إذا اختلف: قراره يصير النهائي (إلا إذا انقلب في المعايرة)، وتقييم المقيّم الأصلي محفوظ،
   // والمقيّم يوصله إشعار ويرد خلال يوم عمل (موافق أو أعترض بسبب). ما رد = موافق
@@ -1053,7 +1088,7 @@ export function viewFor(db, user) {
   const reviews = {};
   for (const r of Object.values(db.reviews)) {
     if (['admin', 'supervisor'].includes(user.role)) reviews[r.id] = r;
-    else if (user.role === 'leader' && r.level === 'leader') reviews[r.id] = r.state === 'open' ? pick(r, ['id', 'forDate', 'sampleId', 'caseNo', 'level', 'state']) : r;
+    else if (user.role === 'leader' && r.level === 'leader') reviews[r.id] = r.state === 'open' ? pick(r, ['id', 'forDate', 'sampleId', 'caseNo', 'level', 'state', 'kind']) : r;
   }
   if (!['admin', 'supervisor'].includes(user.role)) {
     for (const r of Object.values(reviews)) if (r.state === 'open' && samples[r.sampleId]) samples[r.sampleId] = blind(samples[r.sampleId]);
@@ -1111,7 +1146,9 @@ export function report(view, { from, to, kind = '' }) {
   const notifyDays = ncs.filter((s) => s.ncSentAt).map((s) => daysBetween(s.closedDate, s.ncSentAt));
   const holdsOpen = S.filter((s) => s.sampleType === SAMPLE_TYPES.HOLD && s.status !== 'evaluated').length;
   // قياس جودة المقيّم: الخلاف ينحسب عليه إلا إذا انقلب لصالحه في المعايرة، واللي راح استفسار لدعم الإجراءات ما ينحسب
-  const allRev = Object.values(view.reviews).filter((r) => r.state === 'done' && inRange(r.forDate));
+  // المراجعة الموجهة (مقيّم معين) ما تدخل في نسبة الاتفاق لأنها مو عشوائية
+  const doneRev = Object.values(view.reviews).filter((r) => r.state === 'done' && inRange(r.forDate));
+  const allRev = doneRev.filter((r) => r.kind !== 'targeted');
   const inq = (r) => view.samples[r.sampleId]?.inquirySince;
   const reviews = allRev.filter((r) => !inq(r));
   const okRev = (r) => r.agree || r.finalAgree;
@@ -1123,7 +1160,7 @@ export function report(view, { from, to, kind = '' }) {
     nc: { total: ncs.length, open: ncs.filter((s) => s.ncState === 'open').length, sent: ncs.filter((s) => s.ncState === 'sent').length, closed: ncs.filter((s) => s.ncState === 'closed').length,
       avgNotifyDays: notifyDays.length ? +(notifyDays.reduce((a, b) => a + b, 0) / notifyDays.length).toFixed(1) : null },
     holdsOpen,
-    review: { total: reviews.length, agree: reviews.filter(okRev).length, rate: reviews.length ? Math.round(reviews.filter(okRev).length / reviews.length * 100) : null,
+    review: { targeted: doneRev.filter((r) => r.kind === 'targeted').length, targetedAgree: doneRev.filter((r) => r.kind === 'targeted' && (r.agree || r.finalAgree)).length, total: reviews.length, agree: reviews.filter(okRev).length, rate: reviews.length ? Math.round(reviews.filter(okRev).length / reviews.length * 100) : null,
       differ: disp.length, objections: disp.filter((s) => s.reviewReply === 'object').length, objectionsOpen: disp.filter((s) => s.reviewReply === 'object' && !s.disputeOutcome).length,
       overturned: disp.filter((s) => s.disputeOutcome === 'evaluator').length, inquiries: disp.filter((s) => s.inquirySince).length,
       inquiriesLate: disp.filter((s) => s.inquirySince && (s.inquiryLate || (s.disputeInquiry === 'open' && todayRiyadh() > s.inquiryDue))).length },

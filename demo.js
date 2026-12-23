@@ -1,5 +1,5 @@
 // demo.js — بيانات وهمية للتجربة فقط (أسماء وأرقام مخترعة)
-import { emptyDb, todayRiyadh, addDays, rng } from './core.js?v=0.13';
+import { emptyDb, todayRiyadh, addDays, rng } from './core.js?v=0.14';
 
 const FIRST = ['سارة', 'نورة', 'محمد', 'عبدالله', 'ريم', 'فهد', 'هند', 'خالد', 'منى', 'تركي', 'لمى', 'سلطان'];
 const LAST = ['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'ح', 'ط', 'ي', 'ك', 'ل'];
@@ -8,7 +8,7 @@ export function demoDb() {
   const db = emptyDb();
   const emp = (i, team, jobRole) => {
     const id = `emp${String(i).padStart(2, '0')}@example.com`;
-    db.employees[id] = { id, email: id, name: `${FIRST[i % 12]} ${LAST[i % 12]} (تجريبي)`, nameEn: `Demo ${i}`, team, jobRole, active: true, evaluates: jobRole === 'مقيّم' || jobRole === 'قائد' };
+    db.employees[id] = { id, email: id, name: `${FIRST[i % 12]} ${LAST[(i + Math.floor(i / 12)) % 12]} (تجريبي)`, nameEn: `Demo ${i}`, team, jobRole, active: true, evaluates: jobRole === 'مقيّم' || jobRole === 'قائد' };
     return id;
   };
   const evs = [];
@@ -17,6 +17,8 @@ export function demoDb() {
   const asst = emp(10, 'تقييم العمليات', 'مساعد قائد');
   const exc = emp(11, 'تميز العمليات', 'قائد');
   const sup = emp(12, 'الجودة', 'مشرف');
+  // 0.14: الخطة فيها 12 مقيّم
+  for (let i = 13; i <= 16; i++) evs.push(emp(i, 'تقييم العمليات', 'مقيّم'));
   const users = [
     ['admin@example.com', 'رئيس الوحدة (تجريبي)', 'admin', ''],
     [sup, db.employees[sup].name, 'supervisor', sup],
