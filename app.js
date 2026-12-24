@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.15';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.15';
-import { buildXlsx, download } from './xlsx.js?v=0.15';
-import { demoPaste } from './demo.js?v=0.15';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.15';
+import * as C from './core.js?v=0.16';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.16';
+import { buildXlsx, download } from './xlsx.js?v=0.16';
+import { demoPaste } from './demo.js?v=0.16';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.16';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -161,8 +161,8 @@ function tabToday() {
     (waiting.length || naPending.length) && can('decidePending') ? h('div', { class: 'card' }, h('h2', {}, 'يحتاج قرار القائد'), h('div', { class: 'muted' }, 'القائد هو المسؤول عن القرار، والمشرف المحاسب عليه ويقدر يعدّل.'),
       waiting.length ? h('div', {}, h('h3', {}, `بانتظار مستند (المهلة ${st.pendingDocDays} يوم عمل)`), table(['رقم الحالة', 'المقيّم', 'من', 'آخر موعد', ''],
         waiting.map((s) => [s.caseNo, empName(s.evaluatorId), s.waitSince, h('span', { class: s.waitDue < d ? 'err' : '' }, s.waitDue), h('button', { class: 'btn sec', onclick: () => pendingDialog(s) }, 'قرار')]))) : null,
-      naPending.length ? h('div', {}, h('h3', {}, 'طلب مكتمل صار «غير قابل للتقييم» (بيانات ناقصة) — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'الملاحظة', ''],
-        naPending.map((s) => [s.caseNo, empName(s.evaluatorId), s.notes, h('span', {}, h('button', { class: 'btn', onclick: () => run(() => act('approveNA', { id: s.id, approve: true }), 'تم الاعتماد') }, 'اعتماد'), ' ',
+      naPending.length ? h('div', {}, h('h3', {}, 'طلب مكتمل صار «غير قابل للتقييم» — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'نتيجة الطلب', 'السبب', 'الملاحظة', ''],
+        naPending.map((s) => [s.caseNo, empName(s.evaluatorId), s.naOutcome || C.fileOutcome(s) || '—', s.naReason, s.notes, h('span', {}, h('button', { class: 'btn', onclick: () => run(() => act('approveNA', { id: s.id, approve: true }), 'تم الاعتماد') }, 'اعتماد'), ' ',
           h('button', { class: 'btn sec', onclick: () => run(() => act('approveNA', { id: s.id, approve: false }), 'رجع للمقيّم') }, 'إرجاع'))]))) : null) : null);
 }
 const kpi = (l, v) => h('div', { class: 'kpi' }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
@@ -220,11 +220,11 @@ function confirmDialog(s) {
       ['إرجاع للمقيّم', async () => !!await run(() => act('confirmNC', { id: s.id, approve: false, reason: why.value }), 'رجع للمقيّم مع السبب')]]);
 }
 function pendingDialog(s) {
-  const reason = h('select', {}, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((r) => h('option', {}, r)));
+  const naF = naFields(s, { cur: '', curOut: '' }); const reason = naF.reason;
   const note = h('textarea', { class: 'ar', placeholder: 'ملاحظة' });
-  openDialog(`بانتظار مستند: ${s.caseNo}`, [h('p', {}, 'إذا وصل المستند يرجع الطلب للمقيّم يكمل تقييمه. إذا ما وصل يصير «غير قابل للتقييم» مع السبب.'), h('div', { class: 'row' }, h('label', {}, 'السبب', reason)), note],
+  openDialog(`بانتظار مستند: ${s.caseNo}`, [h('p', {}, 'إذا وصل المستند يرجع الطلب للمقيّم يكمل تقييمه. إذا ما وصل يصير «غير قابل للتقييم» مع السبب.'), h('div', { class: 'form-grid' }, naF.parts), note],
     [['وصل المستند', async () => !!await run(() => act('decidePending', { id: s.id, outcome: 'received' }), 'رجع للمقيّم')],
-      ['غير قابل للتقييم', async () => !!await run(() => act('decidePending', { id: s.id, outcome: 'na', naReason: reason.value, note: note.value }), 'تم')]]);
+      ['غير قابل للتقييم', async () => !!await run(() => act('decidePending', { id: s.id, outcome: 'na', naReason: reason.value, naOutcome: naF.outSel?.value || '', note: note.value }), 'تم')]]);
 }
 
 // ------------------------------------------------ اللصق والسحب
@@ -373,11 +373,29 @@ function tabMine() {
 const ORDER = { [C.SAMPLE_TYPES.HOLD]: 0, [C.SAMPLE_TYPES.RANDOM]: 1, [C.SAMPLE_TYPES.DIRECTED]: 2, [C.SAMPLE_TYPES.RESERVE]: 3 };
 const sortWork = (a, b) => (ORDER[a.sampleType] ?? 9) - (ORDER[b.sampleType] ?? 9) || a.caseNo.localeCompare(b.caseNo);
 
+// 0.16: «غير قابل للتقييم» للطلب المكتمل: النتيجة (من ملف السيرفس، أو يختارها المقيّم) تحدد الأسباب المسموحة
+function naFields(s, { cur = s.naReason, curOut = s.naOutcome } = {}) {
+  const done = C.isDone(s); const fo = C.fileOutcome(s);
+  const reason = h('select', { name: 'naReason' });
+  const outSel = done && !fo ? h('select', { name: 'naOutcome' }, h('option', { value: '' }, '— نتيجة الطلب —'), C.OUTCOMES.map((o) => h('option', { selected: curOut === o }, o))) : null;
+  const fill = () => {
+    const out = fo || outSel?.value || '';
+    const list = !done ? C.NA_REASONS : out ? C.NA_BY_OUTCOME[out] : [];
+    const keep = reason.value || cur; reason.replaceChildren(h('option', { value: '' }, done && !out ? '— اختر نتيجة الطلب أول —' : '— السبب —'), ...list.map((r) => h('option', { selected: keep === r }, r)));
+  };
+  outSel?.addEventListener('change', fill); fill();
+  const parts = [];
+  if (done) parts.push(fo ? h('label', { class: 'field-blue' }, 'نتيجة الطلب (من السيرفس)', h('div', { class: 'ro' }, fo)) : h('label', { class: 'field-green' }, 'نتيجة الطلب (إلزامي)', outSel));
+  parts.push(h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', reason));
+  if (done) parts.push(h('div', { class: 'muted' }, 'الطلب مكتمل: الملغي يقبل الأسباب الأربعة، والمقبول والمرفوض «بيانات ناقصة» أو «تعذّر فتح الطلب تقنياً» بس. ويحتاج اعتماد القائد.'));
+  return { parts, reason, outSel };
+}
+
 function evalDialog(s, { archiveEdit = false } = {}) {
   const L = S.view.lists;
   const blue = C.SN_FIELDS.filter((f) => s[f.key]).map((f) => h('label', { class: 'field-blue' }, f.label, archiveEdit ? h('input', { name: f.key, value: s[f.key] }) : h('div', { class: 'ro' }, s[f.key])));
   const dec = h('select', { name: 'decision' }, h('option', { value: '' }, '— اختر —'), C.DECISION_LIST.map((d) => h('option', { selected: s.decision === d }, d)));
-  const naR = h('select', { name: 'naReason' }, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((r) => h('option', { selected: s.naReason === r }, r)));
+  const naF = naFields(s);
   const cats = (L.categories || []).filter((c) => c.active !== false && !c.pending);
   const reason = h('select', { name: 'ncReason' }, h('option', { value: '' }, '— سبب عدم المطابقة —'),
     [...new Set(cats.map((c) => c.group))].map((g) => h('optgroup', { label: g }, cats.filter((c) => c.group === g).map((c) => h('option', { value: catKey(c), selected: s.ncReason === catKey(c) }, c.item)))),
@@ -395,7 +413,7 @@ function evalDialog(s, { archiveEdit = false } = {}) {
       h('datalist', { id: 'libList' }, h('option', { value: C.NO_REF }, 'ما له مرجع'), Object.values(S.view.records || {}).filter((r) => r.type === 'library' && r.state === 'ساري').map((r) => h('option', { value: r.refId }, r.title || '')))),
     h('label', { class: 'field-green' }, 'قابل للتصحيح (إلزامي)', h('select', { name: 'correctable' }, h('option', { value: '' }, '— نعم أو لا —'), C.CORRECTABLE.map((t) => h('option', { selected: s.correctable === t }, t))), h('div', { class: 'muted' }, 'هل الجهة المعالجة تقدر تصحح الخطأ في الطلب؟ التصحيح نفسه عندهم.')),
     h('label', { class: 'field-green' }, 'وصف عدم المطابقة', ta('ncDesc')), h('label', { class: 'field-green' }, 'البيانات المراد تصحيحها', ta('toCorrect')));
-  const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
+  const naBox = h('div', { class: 'form-grid' }, naF.parts);
   const sync = () => { ncBox.hidden = dec.value !== C.DECISIONS.NC; naBox.hidden = dec.value !== C.DECISIONS.NA; };
   dec.addEventListener('change', sync); sync();
   const editWhy = archiveEdit ? h('div', { class: 'form-grid' }, h('label', {}, 'سبب التعديل (إلزامي)', h('select', { name: 'editReason' }, h('option', { value: '' }, '— اختر السبب —'), C.EDIT_REASONS.map((r) => h('option', { value: r }, r))))) : null;
@@ -444,11 +462,11 @@ function openDialog(title, body, buttons) {
 // ------------------------------------------------ الأرشيف
 const ARCH_COLS = [
   ['caseNo', 'رقم الحالة', 'blue'], ['service', 'الخدمة', ''], ['channel', 'القناة', ''], ['sampleType', 'نوع العينة', ''], ['sampleName', 'اسم العينة', ''],
-  ['createdAt', 'تاريخ الإنشاء', 'blue'], ['source', 'أنشئ بواسطة', 'blue'], ['snStatus', 'حالة الطلب', 'blue'], ['completedAt', 'تاريخ اكتمال الطلب', 'blue'],
+  ['createdAt', 'تاريخ الإنشاء', 'blue'], ['source', 'أنشئ بواسطة', 'blue'], ['snStatus', 'حالة الطلب', 'blue'], ['snOutcome', 'نتيجة الطلب', 'blue'], ['completedAt', 'تاريخ اكتمال الطلب', 'blue'],
   ['propertyNo', 'رقم العقار', 'blue'], ['propertyType', 'نوع العقار', 'blue'], ['opsCount', 'عدد العمليات', 'blue'], ['auditor', 'المدقق', 'blue'], ['registrar', 'المسجل', 'blue'],
   ['registrarLicense', 'رخصة المسجل', 'blue'], ['qcMonitor', 'مراقب الجودة', 'blue'], ['holdReason', 'سبب التعليق', 'blue'],
   ['evaluatorName', 'مقيم الجودة', ''], ['drawDate', 'تاريخ السحب', ''],
-  ['evalDate', 'تاريخ التقييم', 'green'], ['decision', 'قرار مقيم الجودة', 'green'], ['naReason', 'سبب عدم القابلية', 'green'], ['ncReason', 'سبب عدم المطابقة', 'green'],
+  ['evalDate', 'تاريخ التقييم', 'green'], ['decision', 'قرار مقيم الجودة', 'green'], ['naReason', 'سبب عدم القابلية', 'green'], ['naOutcome', 'نتيجة الطلب (غير قابل)', 'green'], ['ncReason', 'سبب عدم المطابقة', 'green'],
   ['ncDesc', 'وصف عدم المطابقة', 'green'], ['errorType', 'نوع الخطأ', 'green'], ['severity', 'الدرجة', 'green'], ['refType', 'نوع المرجع', 'green'], ['refId', 'رقم المرجع', 'green'], ['correctable', 'قابل للتصحيح', 'green'], ['evalOps', 'عدد العمليات (المقيّم)', 'green'],
   ['toCorrect', 'البيانات المراد تصحيحها', 'green'], ['notes', 'الملاحظات والمقترحات', 'green'],
   ['ncNo', 'رقم الملاحظة', ''], ['ncState', 'حالة عدم المطابقة', ''],
@@ -551,17 +569,17 @@ function reviewDialog(r) {
   const rtype = h('select', { name: 'refType' }, h('option', { value: '' }, '— تعميم أو تعليمات العمل —'), C.REF_TYPES.map((t) => h('option', {}, t)));
   const rid = h('input', { name: 'refId', placeholder: 'رقم التعميم أو تعليمات العمل، أو «لا يوجد»' });
   const corr = h('select', { name: 'correctable' }, h('option', { value: '' }, '— نعم أو لا —'), C.CORRECTABLE.map((t) => h('option', {}, t)));
-  const naR = h('select', { name: 'naReason' }, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((x) => h('option', {}, x)));
+  const naF = naFields(s, { cur: '', curOut: '' }); const naR = naF.reason;
   const ncBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم المطابقة', reason), h('label', { class: 'field-green' }, 'نوع الخطأ', etype), h('label', { class: 'field-green' }, 'الدرجة', sev),
     h('label', { class: 'field-green' }, 'نوع المرجع (إلزامي)', rtype), h('label', { class: 'field-green' }, 'رقم المرجع (إلزامي)', rid), h('label', { class: 'field-green' }, 'قابل للتصحيح (إلزامي)', corr));
-  const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
+  const naBox = h('div', { class: 'form-grid' }, naF.parts);
   const sync = () => { ncBox.hidden = dec.value !== C.DECISIONS.NC; naBox.hidden = dec.value !== C.DECISIONS.NA; }; dec.addEventListener('change', sync); sync();
   const note = h('textarea', { class: 'ar', placeholder: 'سبب قرارك (يوصل للمقيّم إذا اختلفتوا)' });
   openDialog(`مراجعة ثانية: ${r.caseNo}`, [h('div', { class: 'muted' }, 'قيّم الطلب بنفسك. قرار المقيّم الأول مخفي. إذا اختلفتوا، قرارك يصير النهائي، ويوصل المقيّم إشعار يرد عليه خلال يوم عمل.'),
     h('div', { class: 'form-grid' }, C.SN_FIELDS.filter((f) => s[f.key]).map((f) => h('label', { class: 'field-blue' }, f.label, h('div', { class: 'ro' }, s[f.key])))),
     h('label', { class: 'field-green' }, 'قرارك', dec), ncBox, naBox, note],
   [['حفظ', async () => !!(await run(() => act('reviewSave', { id: r.id, decision: dec.value, note: note.value,
-    data: { ncReason: reason.value, errorType: etype.value, severity: sev.value, refType: rtype.value, refId: rid.value, correctable: corr.value, naReason: naR.value } }),
+    data: { ncReason: reason.value, errorType: etype.value, severity: sev.value, refType: rtype.value, refId: rid.value, correctable: corr.value, naReason: naR.value, naOutcome: naF.outSel?.value || '' } }),
     (x) => (x.agree ? 'متفق مع المقيّم' : 'مختلف مع المقيّم: صار قرارك، وراح للمقيّم إشعار')))]]);
 }
 

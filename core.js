@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.15';
+export const VERSION = '0.16';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -24,6 +24,30 @@ export const DECISIONS = {
 };
 export const DECISION_LIST = [DECISIONS.OK, DECISIONS.NC, DECISIONS.NA, DECISIONS.WAIT];
 export const NA_REASONS = ['إلغاء من النظام', 'إلغاء من العميل', 'بيانات ناقصة', 'تعذّر فتح الطلب تقنياً'];
+// 0.16: الطلب المكتمل ثلاث حالات. الملغي يقبل الأسباب الأربعة، والمقبول والمرفوض «بيانات ناقصة» أو «تعذّر فتح الطلب تقنياً» بس
+export const OUTCOMES = ['مقبول', 'مرفوض', 'ملغي'];
+export const NA_BY_OUTCOME = { 'مقبول': ['بيانات ناقصة', 'تعذّر فتح الطلب تقنياً'], 'مرفوض': ['بيانات ناقصة', 'تعذّر فتح الطلب تقنياً'], 'ملغي': NA_REASONS };
+// نتيجة الطلب من نص (عمود «نتيجة الطلب» أو حالة الطلب نفسها)
+export function outcomeOf(v) {
+  const t = String(v || '').toLowerCase();
+  if (/cancel|ملغ|إلغاء|الغاء/.test(t)) return 'ملغي';
+  if (/reject|declin|مرفوض|رفض/.test(t)) return 'مرفوض';
+  if (/approv|accept|مقبول|قبول|معتمد/.test(t)) return 'مقبول';
+  return '';
+}
+// الطلب مكتمل؟ (مكتمل، مقبول، مرفوض، ملغي)
+export const isDone = (s) => /complete|closed|approved|accepted|rejected|cancel|مكتمل|مقبول|مرفوض|ملغ/i.test(s.snStatus || '');
+// النتيجة المعروفة من ملف السيرفس (العمود أولاً، بعدين حالة الطلب)
+export const fileOutcome = (s) => outcomeOf(s.snOutcome) || outcomeOf(s.snStatus);
+// يرجع رسالة الخطأ إذا سبب «غير قابل» ما يناسب حالة الطلب المكتمل، ويثبت النتيجة في o.naOutcome
+function naProblem(s, o) {
+  if (!isDone(s)) { o.naOutcome = ''; return ''; }
+  const out = fileOutcome(s) || o.naOutcome;
+  if (!OUTCOMES.includes(out)) return 'الطلب مكتمل: اختر نتيجته (مقبول، مرفوض، ملغي)';
+  o.naOutcome = out;
+  if (!NA_BY_OUTCOME[out].includes(o.naReason)) return `الطلب المكتمل «${out}» ما يصير غير قابل للتقييم إلا بسبب: ${NA_BY_OUTCOME[out].join(' أو ')}`;
+  return '';
+}
 export const ERROR_TYPES = ['إجرائي', 'بشري', 'تقني'];
 // 0.11: مرجع «غير مطابق»: نوعه (من خيارين) ورقمه، إلزامي مع غير مطابق
 export const REF_TYPES = ['تعميم', 'تعليمات العمل'];
@@ -81,6 +105,7 @@ export const SN_FIELDS = [
   { key: 'holdSince', label: 'تاريخ التعليق', aliases: ['تاريخ التعليق', 'hold date', 'on hold since'] },
   { key: 'cancelReason', label: 'سبب الإلغاء', aliases: ['سبب الإلغاء', 'cancel reason'] },
   { key: 'createdByUser', label: 'منشئ الطلب', aliases: ['اسم منشئ الطلب', 'منشئ الطلب', 'created by user'] },
+  { key: 'snOutcome', label: 'نتيجة الطلب', aliases: ['نتيجة الطلب', 'نتيجة المعالجة', 'النتيجة', 'outcome', 'resolution', 'close code', 'closure code'] },
 ];
 
 // أعمدة المقيّم (الأخضر)
@@ -95,6 +120,7 @@ export const EVAL_FIELDS = [
   { key: 'refType', label: 'نوع المرجع' },
   { key: 'refId', label: 'رقم المرجع' },
   { key: 'correctable', label: 'قابل للتصحيح' },
+  { key: 'naOutcome', label: 'نتيجة الطلب (غير قابل)' },
   { key: 'evalOps', label: 'عدد العمليات (المقيّم)' },
   { key: 'toCorrect', label: 'البيانات المراد تصحيحها' },
   { key: 'notes', label: 'الملاحظات والمقترحات' },
@@ -193,7 +219,7 @@ export function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z'
 const norm = (s) => String(s ?? '').replace(/[\u00a0\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
 const normKey = (s) => norm(s).toLowerCase();
 // الحقول اللي تنحفظ من تقييم المقيّم الأصلي لما تختلف المراجعة الثانية
-const ORIG_KEYS = ['decision', 'naReason', 'ncReason', 'ncDesc', 'errorType', 'severity', 'refType', 'refId', 'correctable', 'ncState', 'ncNo', 'ncConfirm', 'counted'];
+const ORIG_KEYS = ['decision', 'naReason', 'naOutcome', 'ncReason', 'ncDesc', 'errorType', 'severity', 'refType', 'refId', 'correctable', 'ncState', 'ncNo', 'ncConfirm', 'counted'];
 // لما يتغير القرار بالمراجعة الثانية: غير مطابق يفتح (المراجع قائد أو مشرف فما يحتاج مصادقة)، وغيره يلغي المفتوح
 function applyNc(db, T, s, row, decision) {
   if (decision === DECISIONS.NC) { row.ncConfirm = 'confirmed'; row.ncConfirmDue = ''; if (!s.ncState || s.ncState === 'cancelled') { row.ncState = 'open'; row.ncNo = s.ncNo || nextNcNo(db, T); } }
@@ -633,10 +659,9 @@ export const ACTIONS = {
     } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; d.correctable = ''; }
     if (d.decision === DECISIONS.NA) {
       if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة');
-      const done = /complete|approved|مكتمل/i.test(s.snStatus || '');
-      if (done && d.naReason !== 'بيانات ناقصة') throw new Error('الطلب المكتمل ما يصير غير قابل للتقييم إلا بسبب «بيانات ناقصة»');
-      if (done && !d.notes) throw new Error('اكتب ملاحظة توضح البيانات الناقصة');
-    } else d.naReason = '';
+      { const p = naProblem(s, d); if (p) throw new Error(p); }
+      if (isDone(s) && d.naReason === 'بيانات ناقصة' && !d.notes) throw new Error('اكتب ملاحظة توضح البيانات الناقصة');
+    } else { d.naReason = ''; d.naOutcome = ''; }
     const today = todayRiyadh();
     const prev = { decision: s.decision || '', status: s.status };
     const row = { ...s, ...d, evalDate: s.evalDate && s.status === 'evaluated' ? s.evalDate : today, evaluatedBy: user.id, evaluatedAt: nowIso() };
@@ -644,7 +669,7 @@ export const ACTIONS = {
       row.status = 'waiting'; row.waitSince = s.waitSince || today; row.waitDue = s.waitDue || addWorkDays(today, db.settings.pendingDocDays);
     } else {
       row.status = 'evaluated'; row.closedDate = today;
-      const done = /complete|approved|مكتمل/i.test(s.snStatus || '');
+      const done = isDone(s);
       row.needsApproval = d.decision === DECISIONS.NA && done ? 'pending' : '';
       row.counted = !(d.decision === DECISIONS.NA && done);
       if (d.decision === DECISIONS.NC && needsConfirm(db.settings, row) && s.ncConfirm !== 'confirmed') {
@@ -655,10 +680,10 @@ export const ACTIONS = {
       if (d.decision !== DECISIONS.NC && ['pending', 'returned'].includes(s.ncConfirm)) { row.ncConfirm = ''; row.ncConfirmDue = ''; }
     }
     T.put('samples', row);
-    const refNote = d.decision === DECISIONS.NC ? ` (المرجع: ${d.refType} ${d.refId}، قابل للتصحيح: ${d.correctable})` : '';
+    const refNote = d.decision === DECISIONS.NC ? ` (المرجع: ${d.refType} ${d.refId}، قابل للتصحيح: ${d.correctable})` : d.decision === DECISIONS.NA ? ` (${d.naReason}${d.naOutcome ? '، الطلب ' + d.naOutcome : ''})` : '';
     const refBefore = s.refType || s.refId || s.correctable ? { refType: s.refType || '', refId: s.refId || '', correctable: s.correctable || '' } : {};
     const refAfter = d.decision === DECISIONS.NC ? { refType: d.refType, refId: d.refId, correctable: d.correctable } : {};
-    T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}${refNote}`, { sampleId: id, before: { ...prev, ...refBefore }, after: { decision: d.decision, ...refAfter } });
+    T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}${refNote}`, { sampleId: id, before: { ...prev, ...refBefore, ...(s.naOutcome ? { naOutcome: s.naOutcome } : {}) }, after: { decision: d.decision, ...refAfter, ...(d.naOutcome ? { naReason: d.naReason, naOutcome: d.naOutcome } : {}) } });
     return { changes: T.changes, result: row };
   },
 
@@ -681,7 +706,7 @@ export const ACTIONS = {
   },
 
   // القائد: المستند وصل (يرجع للمقيّم) أو يصير غير قابل للتقييم
-  decidePending(db, user, { id, outcome, naReason, note = '' }) {
+  decidePending(db, user, { id, outcome, naReason, naOutcome = '', note = '' }) {
     need(user, 'decidePending');
     const s = db.samples[id]; if (!s || s.status !== 'waiting') throw new Error('الطلب مو بانتظار مستند');
     const T = tx(db, user);
@@ -689,7 +714,8 @@ export const ACTIONS = {
     if (outcome === 'received') row = { ...s, status: 'assigned', decision: '', docReceived: todayRiyadh() };
     else {
       if (!NA_REASONS.includes(naReason)) throw new Error('اختر السبب');
-      row = { ...s, status: 'evaluated', decision: DECISIONS.NA, naReason, notes: [s.notes, note].filter(Boolean).join(' | '), closedDate: todayRiyadh(), counted: true };
+      const o = { naReason, naOutcome: norm(naOutcome) }; { const p = naProblem(s, o); if (p) throw new Error(p); }
+      row = { ...s, status: 'evaluated', decision: DECISIONS.NA, naReason, naOutcome: o.naOutcome, notes: [s.notes, note].filter(Boolean).join(' | '), closedDate: todayRiyadh(), counted: true };
     }
     T.put('samples', row); T.log('pending', `${s.caseNo}: ${outcome === 'received' ? 'وصل المستند' : 'غير قابل للتقييم - ' + naReason}`, { sampleId: id });
     return { changes: T.changes, result: row };
@@ -699,7 +725,7 @@ export const ACTIONS = {
     need(user, 'approveNA');
     const s = db.samples[id]; if (!s || s.needsApproval !== 'pending') throw new Error('ما يحتاج اعتماد');
     const T = tx(db, user);
-    const row = approve ? { ...s, needsApproval: 'approved', approvedBy: user.id } : { ...s, needsApproval: '', status: 'assigned', decision: '', naReason: '' };
+    const row = approve ? { ...s, needsApproval: 'approved', approvedBy: user.id } : { ...s, needsApproval: '', status: 'assigned', decision: '', naReason: '', naOutcome: '' };
     T.put('samples', row); T.log('approveNA', `${s.caseNo}: ${approve ? 'اعتماد غير قابل للتقييم' : 'رجع للمقيّم'}`, { sampleId: id });
     return { changes: T.changes, result: row };
   },
@@ -718,6 +744,10 @@ export const ACTIONS = {
     if (!Object.keys(after).length) return { changes: [], result: s };
     if (row.decision === DECISIONS.NC && ['decision', 'refType', 'refId', 'errorType'].some((k) => k in after)) {
       const p = refProblem(row); if (p) throw new Error(p);
+    }
+    if (row.decision === DECISIONS.NA && ['decision', 'naReason', 'naOutcome', 'snStatus', 'snOutcome'].some((k) => k in after)) {
+      const o = { naReason: row.naReason, naOutcome: row.naOutcome }; const p = naProblem(row, o); if (p) throw new Error(p);
+      if (o.naOutcome !== (s.naOutcome ?? '')) { before.naOutcome = s.naOutcome ?? ''; after.naOutcome = o.naOutcome; } row.naOutcome = o.naOutcome;
     }
     if (row.decision === DECISIONS.NC && ['decision', 'correctable'].some((k) => k in after) && !CORRECTABLE.includes(row.correctable)) throw new Error('اختر «قابل للتصحيح»: نعم أو لا');
     if (row.decision !== DECISIONS.NC && 'correctable' in after && row.correctable) throw new Error('«قابل للتصحيح» بس مع غير مطابق');
@@ -799,14 +829,15 @@ export const ACTIONS = {
     if (r.state === 'done') throw new Error('هذي انراجعت من قبل');
     if (r.level === 'supervisor' && !['supervisor', 'admin'].includes(user.role)) throw new Error('هذي من حصة المشرف');
     if (![DECISIONS.OK, DECISIONS.NC, DECISIONS.NA].includes(decision)) throw new Error('اختر قرارك');
-    const d = { ncReason: norm(data.ncReason), errorType: norm(data.errorType), severity: norm(data.severity), refType: norm(data.refType), refId: norm(data.refId), correctable: norm(data.correctable), naReason: norm(data.naReason) };
+    const d = { ncReason: norm(data.ncReason), errorType: norm(data.errorType), severity: norm(data.severity), refType: norm(data.refType), refId: norm(data.refId), correctable: norm(data.correctable), naReason: norm(data.naReason), naOutcome: norm(data.naOutcome) };
     if (decision === DECISIONS.NC) {
       if (!d.ncReason) throw new Error('اختر سبب عدم المطابقة');
       if (!ERROR_TYPES.includes(d.errorType)) throw new Error('اختر نوع الخطأ (إجرائي، بشري، تقني)');
       { const p = refProblem(d); if (p) throw new Error(p); }
       if (!CORRECTABLE.includes(d.correctable)) throw new Error('اختر «قابل للتصحيح»: نعم أو لا');
     } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; d.correctable = ''; }
-    if (decision === DECISIONS.NA) { if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة'); } else d.naReason = '';
+    const sRev = db.samples[r.sampleId] || {};
+    if (decision === DECISIONS.NA) { if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة'); const p = naProblem(sRev, d); if (p) throw new Error(p); } else { d.naReason = ''; d.naOutcome = ''; }
     const T = tx(db, user);
     const ag = decision === r.originalDecision;
     const today = todayRiyadh();
