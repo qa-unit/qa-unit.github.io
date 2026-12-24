@@ -1,5 +1,5 @@
 // demo.js — بيانات وهمية للتجربة فقط (أسماء وأرقام مخترعة)
-import { emptyDb, todayRiyadh, addDays, rng } from './core.js?v=0.14';
+import { emptyDb, todayRiyadh, addDays, rng } from './core.js?v=0.15';
 
 const FIRST = ['سارة', 'نورة', 'محمد', 'عبدالله', 'ريم', 'فهد', 'هند', 'خالد', 'منى', 'تركي', 'لمى', 'سلطان'];
 const LAST = ['أ', 'ب', 'ج', 'د', 'هـ', 'و', 'ز', 'ح', 'ط', 'ي', 'ك', 'ل'];

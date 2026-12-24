@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.14';
+export const VERSION = '0.15';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -39,6 +39,8 @@ function refProblem(o) {
   return '';
 }
 export const SEVERITIES = ['Major', 'Minor', 'Obs'];
+// 0.15: «قابل للتصحيح» إلزامي مع غير مطابق. التصحيح نفسه عند الجهة المعالجة (ما عندنا فريق تصحيح)
+export const CORRECTABLE = ['نعم', 'لا'];
 // سبب تعديل تقييم من الأرشيف (إلزامي، من القائمة بس)
 // مصادقة القائد على «غير مطابق»: سبب الإرجاع للمقيّم (من القائمة بس)
 export const RETURN_REASONS = ['سبب عدم المطابقة غير صحيح', 'نوع الخطأ أو الدرجة غير صحيحة', 'الطلب مطابق', 'الوصف ناقص أو غير واضح', 'رقم المرجع غير صحيح'];
@@ -92,6 +94,7 @@ export const EVAL_FIELDS = [
   { key: 'severity', label: 'درجة عدم المطابقة' },
   { key: 'refType', label: 'نوع المرجع' },
   { key: 'refId', label: 'رقم المرجع' },
+  { key: 'correctable', label: 'قابل للتصحيح' },
   { key: 'evalOps', label: 'عدد العمليات (المقيّم)' },
   { key: 'toCorrect', label: 'البيانات المراد تصحيحها' },
   { key: 'notes', label: 'الملاحظات والمقترحات' },
@@ -190,7 +193,7 @@ export function daysBetween(a, b) { return Math.round((new Date(b + 'T12:00:00Z'
 const norm = (s) => String(s ?? '').replace(/[\u00a0\ufeff]/g, ' ').replace(/\s+/g, ' ').trim();
 const normKey = (s) => norm(s).toLowerCase();
 // الحقول اللي تنحفظ من تقييم المقيّم الأصلي لما تختلف المراجعة الثانية
-const ORIG_KEYS = ['decision', 'naReason', 'ncReason', 'ncDesc', 'errorType', 'severity', 'refType', 'refId', 'ncState', 'ncNo', 'ncConfirm', 'counted'];
+const ORIG_KEYS = ['decision', 'naReason', 'ncReason', 'ncDesc', 'errorType', 'severity', 'refType', 'refId', 'correctable', 'ncState', 'ncNo', 'ncConfirm', 'counted'];
 // لما يتغير القرار بالمراجعة الثانية: غير مطابق يفتح (المراجع قائد أو مشرف فما يحتاج مصادقة)، وغيره يلغي المفتوح
 function applyNc(db, T, s, row, decision) {
   if (decision === DECISIONS.NC) { row.ncConfirm = 'confirmed'; row.ncConfirmDue = ''; if (!s.ncState || s.ncState === 'cancelled') { row.ncState = 'open'; row.ncNo = s.ncNo || nextNcNo(db, T); } }
@@ -625,8 +628,9 @@ export const ACTIONS = {
       if (!d.ncReason) throw new Error('غير مطابق يحتاج سبب عدم المطابقة');
       if (!ERROR_TYPES.includes(d.errorType)) throw new Error('اختر نوع الخطأ (إجرائي، بشري، تقني)');
       { const p = refProblem(d); if (p) throw new Error(p); }
+      if (!CORRECTABLE.includes(d.correctable)) throw new Error('اختر «قابل للتصحيح»: نعم أو لا');
       if (!d.toCorrect && !d.ncDesc) throw new Error('اكتب وصف عدم المطابقة أو البيانات المراد تصحيحها');
-    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; }
+    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; d.correctable = ''; }
     if (d.decision === DECISIONS.NA) {
       if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة');
       const done = /complete|approved|مكتمل/i.test(s.snStatus || '');
@@ -651,9 +655,9 @@ export const ACTIONS = {
       if (d.decision !== DECISIONS.NC && ['pending', 'returned'].includes(s.ncConfirm)) { row.ncConfirm = ''; row.ncConfirmDue = ''; }
     }
     T.put('samples', row);
-    const refNote = d.decision === DECISIONS.NC ? ` (المرجع: ${d.refType} ${d.refId})` : '';
-    const refBefore = s.refType || s.refId ? { refType: s.refType || '', refId: s.refId || '' } : {};
-    const refAfter = d.decision === DECISIONS.NC ? { refType: d.refType, refId: d.refId } : {};
+    const refNote = d.decision === DECISIONS.NC ? ` (المرجع: ${d.refType} ${d.refId}، قابل للتصحيح: ${d.correctable})` : '';
+    const refBefore = s.refType || s.refId || s.correctable ? { refType: s.refType || '', refId: s.refId || '', correctable: s.correctable || '' } : {};
+    const refAfter = d.decision === DECISIONS.NC ? { refType: d.refType, refId: d.refId, correctable: d.correctable } : {};
     T.log('eval', `${s.caseNo}: ${prev.decision || '—'} ← ${d.decision}${refNote}`, { sampleId: id, before: { ...prev, ...refBefore }, after: { decision: d.decision, ...refAfter } });
     return { changes: T.changes, result: row };
   },
@@ -715,6 +719,8 @@ export const ACTIONS = {
     if (row.decision === DECISIONS.NC && ['decision', 'refType', 'refId', 'errorType'].some((k) => k in after)) {
       const p = refProblem(row); if (p) throw new Error(p);
     }
+    if (row.decision === DECISIONS.NC && ['decision', 'correctable'].some((k) => k in after) && !CORRECTABLE.includes(row.correctable)) throw new Error('اختر «قابل للتصحيح»: نعم أو لا');
+    if (row.decision !== DECISIONS.NC && 'correctable' in after && row.correctable) throw new Error('«قابل للتصحيح» بس مع غير مطابق');
     if (after.decision === DECISIONS.NC && !s.ncState) { row.ncState = 'open'; row.ncNo = nextNcNo(db, T); }
     T.put('samples', row); const lbl = (k) => [...SN_FIELDS, ...EVAL_FIELDS].find((f) => f.key === k)?.label || ({ service: 'الخدمة', channel: 'القناة', sampleName: 'اسم العينة' })[k] || k;
     T.log('edit', `تعديل ${s.caseNo} (${reason}): ${Object.keys(after).map(lbl).join('، ')}`, { sampleId: id, reason, before, after });
@@ -793,12 +799,13 @@ export const ACTIONS = {
     if (r.state === 'done') throw new Error('هذي انراجعت من قبل');
     if (r.level === 'supervisor' && !['supervisor', 'admin'].includes(user.role)) throw new Error('هذي من حصة المشرف');
     if (![DECISIONS.OK, DECISIONS.NC, DECISIONS.NA].includes(decision)) throw new Error('اختر قرارك');
-    const d = { ncReason: norm(data.ncReason), errorType: norm(data.errorType), severity: norm(data.severity), refType: norm(data.refType), refId: norm(data.refId), naReason: norm(data.naReason) };
+    const d = { ncReason: norm(data.ncReason), errorType: norm(data.errorType), severity: norm(data.severity), refType: norm(data.refType), refId: norm(data.refId), correctable: norm(data.correctable), naReason: norm(data.naReason) };
     if (decision === DECISIONS.NC) {
       if (!d.ncReason) throw new Error('اختر سبب عدم المطابقة');
       if (!ERROR_TYPES.includes(d.errorType)) throw new Error('اختر نوع الخطأ (إجرائي، بشري، تقني)');
       { const p = refProblem(d); if (p) throw new Error(p); }
-    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; }
+      if (!CORRECTABLE.includes(d.correctable)) throw new Error('اختر «قابل للتصحيح»: نعم أو لا');
+    } else { d.ncReason = ''; d.errorType = ''; d.severity = ''; d.refType = ''; d.refId = ''; d.correctable = ''; }
     if (decision === DECISIONS.NA) { if (!NA_REASONS.includes(d.naReason)) throw new Error('غير قابل للتقييم يحتاج سبب من القائمة'); } else d.naReason = '';
     const T = tx(db, user);
     const ag = decision === r.originalDecision;
@@ -814,8 +821,8 @@ export const ACTIONS = {
       applyNc(db, T, s, row, decision);
       T.put('samples', row);
     }
-    T.log('review', `${r.caseNo}: مراجعة ثانية (${r.level === 'leader' ? 'القائد' : 'المشرف'}) ${ag ? 'متفق' : 'غير متفق'} (${decision}${decision === DECISIONS.NC ? ' — المرجع: ' + d.refType + ' ' + d.refId : ''})${ag ? '' : '. القرار صار قرار المراجع، وتقييم المقيّم الأصلي محفوظ، وراح له إشعار'}`,
-      { reviewId: id, sampleId: r.sampleId, ...(ag || !s ? {} : { before: { decision: s.decision || '', refType: s.refType || '', refId: s.refId || '' }, after: { decision, refType: d.refType, refId: d.refId } }) });
+    T.log('review', `${r.caseNo}: مراجعة ثانية (${r.level === 'leader' ? 'القائد' : 'المشرف'}) ${ag ? 'متفق' : 'غير متفق'} (${decision}${decision === DECISIONS.NC ? ' — المرجع: ' + d.refType + ' ' + d.refId + '، قابل للتصحيح: ' + d.correctable : ''})${ag ? '' : '. القرار صار قرار المراجع، وتقييم المقيّم الأصلي محفوظ، وراح له إشعار'}`,
+      { reviewId: id, sampleId: r.sampleId, ...(ag || !s ? {} : { before: { decision: s.decision || '', refType: s.refType || '', refId: s.refId || '', correctable: s.correctable || '' }, after: { decision, refType: d.refType, refId: d.refId, correctable: d.correctable } }) });
     return { changes: T.changes, result: { agree: !!ag } };
   },
   // المقيّم يرد على نتيجة المراجعة الثانية خلال يوم عمل
@@ -1125,7 +1132,7 @@ export function report(view, { from, to, kind = '' }) {
   const kindOk = (s) => !kind || (kind === 'hold' ? s.sampleType === SAMPLE_TYPES.HOLD : s.sampleType !== SAMPLE_TYPES.HOLD);
   const S = Object.values(view.samples).filter((s) => !s.blind && kindOk(s));
   const evald = S.filter((s) => s.status === 'evaluated' && inRange(s.closedDate) && s.counted !== false && s.ncConfirm !== 'pending');
-  const byEval = {}; const bySvc = {}; const byReason = {}; const byType = {}; const byDay = {}; let noRef = 0;
+  const byEval = {}; const bySvc = {}; const byReason = {}; const byType = {}; const byDay = {}; const byCorr = {}; let noRef = 0;
   for (const s of evald) {
     const e = (byEval[s.evaluatorName || s.evaluatorId || '—'] ||= { done: 0, ok: 0, nc: 0, na: 0, days: new Set() });
     e.done++; e.days.add(s.closedDate);
@@ -1133,7 +1140,7 @@ export function report(view, { from, to, kind = '' }) {
     const k = s.service + (s.channel ? ' - ' + s.channel : '');
     const v = (bySvc[k] ||= { done: 0, ok: 0, nc: 0 }); v.done++; if (s.decision === DECISIONS.OK) v.ok++; if (s.decision === DECISIONS.NC) v.nc++;
     if (s.decision === DECISIONS.NC && s.refId === NO_REF) noRef++;
-    if (s.decision === DECISIONS.NC) { byReason[s.ncReason || '—'] = (byReason[s.ncReason || '—'] || 0) + 1; byType[s.errorType || '—'] = (byType[s.errorType || '—'] || 0) + 1; }
+    if (s.decision === DECISIONS.NC) { byReason[s.ncReason || '—'] = (byReason[s.ncReason || '—'] || 0) + 1; byType[s.errorType || '—'] = (byType[s.errorType || '—'] || 0) + 1; byCorr[s.correctable || 'ما انحدد'] = (byCorr[s.correctable || 'ما انحدد'] || 0) + 1; }
     byDay[s.closedDate] = (byDay[s.closedDate] || 0) + 1;
   }
   const assessable = evald.filter((s) => [DECISIONS.OK, DECISIONS.NC].includes(s.decision));
@@ -1156,7 +1163,7 @@ export function report(view, { from, to, kind = '' }) {
   return {
     from, to, evaluated: evald.length, conformRate: conform, evaluators, noRef,
     byService: Object.entries(bySvc).map(([k, v]) => ({ k, ...v, rate: v.done ? Math.round((v.ok / v.done) * 100) : 0 })).sort((a, b) => b.done - a.done),
-    byReason: Object.entries(byReason).sort((a, b) => b[1] - a[1]), byType: Object.entries(byType), byDay: Object.entries(byDay).sort(),
+    byReason: Object.entries(byReason).sort((a, b) => b[1] - a[1]), byType: Object.entries(byType), byCorrectable: Object.entries(byCorr), byDay: Object.entries(byDay).sort(),
     nc: { total: ncs.length, open: ncs.filter((s) => s.ncState === 'open').length, sent: ncs.filter((s) => s.ncState === 'sent').length, closed: ncs.filter((s) => s.ncState === 'closed').length,
       avgNotifyDays: notifyDays.length ? +(notifyDays.reduce((a, b) => a + b, 0) / notifyDays.length).toFixed(1) : null },
     holdsOpen,

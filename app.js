@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.14';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.14';
-import { buildXlsx, download } from './xlsx.js?v=0.14';
-import { demoPaste } from './demo.js?v=0.14';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.14';
+import * as C from './core.js?v=0.15';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.15';
+import { buildXlsx, download } from './xlsx.js?v=0.15';
+import { demoPaste } from './demo.js?v=0.15';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.15';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -205,7 +205,7 @@ function confirmCard(d) {
   if (!list.length) return null;
   return h('div', { class: 'card' }, h('h2', {}, `غير مطابق بانتظار المصادقة (${list.length})`),
     h('div', { class: 'muted' }, `المهلة ${S.view.settings.ncConfirmDays || 1} يوم عمل. إذا ما اقتنعت رجّعه للمقيّم مع السبب. تقييم القائد نفسه يصادق عليه المشرف.`),
-    table(['رقم الحالة', 'المقيّم', 'السبب', 'النوع', 'الدرجة', 'المرجع', 'آخر موعد', ''], list.map((s) => [s.caseNo, empName(s.evaluatorId), s.ncReason, s.errorType || '—', s.severity || '—', refText(s),
+    table(['رقم الحالة', 'المقيّم', 'السبب', 'النوع', 'الدرجة', 'المرجع', 'قابل للتصحيح', 'آخر موعد', ''], list.map((s) => [s.caseNo, empName(s.evaluatorId), s.ncReason, s.errorType || '—', s.severity || '—', refText(s), s.correctable || '—',
       h('span', { class: s.ncConfirmDue < d ? 'err' : '' }, s.ncConfirmDue || ''), h('button', { class: 'btn sec', onclick: () => confirmDialog(s) }, 'راجع')])));
 }
 function confirmDialog(s) {
@@ -213,7 +213,7 @@ function confirmDialog(s) {
   const field = (l, v) => h('div', {}, h('div', { class: 'muted' }, l), h('div', {}, v || '—'));
   openDialog(`مصادقة عدم المطابقة: ${s.caseNo}`, [
     h('div', { class: 'muted' }, `${svcName(s.service)} — ${empName(s.evaluatorId)} — ${s.evalDate || ''}`),
-    h('div', { class: 'form-grid' }, field('سبب عدم المطابقة', s.ncReason), field('نوع الخطأ', s.errorType), field('الدرجة', s.severity), field('نوع المرجع', s.refType), field('رقم المرجع', s.refId),
+    h('div', { class: 'form-grid' }, field('سبب عدم المطابقة', s.ncReason), field('نوع الخطأ', s.errorType), field('الدرجة', s.severity), field('نوع المرجع', s.refType), field('رقم المرجع', s.refId), field('قابل للتصحيح', s.correctable),
       field('وصف عدم المطابقة', s.ncDesc), field('البيانات المراد تصحيحها', s.toCorrect), field('ملاحظات المقيّم', s.notes)),
     h('h3', {}, 'إذا بترجعه للمقيّم'), h('label', {}, 'سبب الإرجاع', why)],
     [['مصادقة', async () => !!await run(() => act('confirmNC', { id: s.id, approve: true }), 'تمت المصادقة، وراح لعدم المطابقة')],
@@ -368,7 +368,7 @@ function tabMine() {
     h('div', { class: 'card' }, h('h2', {}, 'الطلبات الموزعة لي'), h('div', { class: 'muted' }, 'المعلقة أول. الاحتياط آخر شي، تفتحه بس إذا خلصت أو طلب ما ينفع.'),
       open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : s.ncConfirm === 'returned' ? h('span', { class: 'err' }, 'رجّعه القائد: ' + s.returnReason) : '']), { onRow: (i) => evalDialog(open[i]) })
         : h('div', { class: 'muted' }, 'ما عليك شي حالياً.')),
-    done.length ? h('div', { class: 'card' }, h('h2', {}, 'اللي خلصته اليوم (تقدر تعدله اليوم بس)'), table(['رقم الحالة', 'الخدمة', 'القرار', 'السبب', 'المصادقة'], done.map((s) => [s.caseNo, svcName(s.service), decPill(s.decision), s.ncReason || s.naReason || '', ({ pending: 'بانتظار القائد', confirmed: 'صادق القائد' })[s.ncConfirm] || '']), { onRow: (i) => evalDialog(done[i]) })) : null);
+    done.length ? h('div', { class: 'card' }, h('h2', {}, 'اللي خلصته اليوم (تقدر تعدله اليوم بس)'), table(['رقم الحالة', 'الخدمة', 'القرار', 'السبب', 'قابل للتصحيح', 'المصادقة'], done.map((s) => [s.caseNo, svcName(s.service), decPill(s.decision), s.ncReason || s.naReason || '', s.correctable || '', ({ pending: 'بانتظار القائد', confirmed: 'صادق القائد' })[s.ncConfirm] || '']), { onRow: (i) => evalDialog(done[i]) })) : null);
 }
 const ORDER = { [C.SAMPLE_TYPES.HOLD]: 0, [C.SAMPLE_TYPES.RANDOM]: 1, [C.SAMPLE_TYPES.DIRECTED]: 2, [C.SAMPLE_TYPES.RESERVE]: 3 };
 const sortWork = (a, b) => (ORDER[a.sampleType] ?? 9) - (ORDER[b.sampleType] ?? 9) || a.caseNo.localeCompare(b.caseNo);
@@ -393,6 +393,7 @@ function evalDialog(s, { archiveEdit = false } = {}) {
     h('label', { class: 'field-green' }, 'رقم المرجع (إلزامي)', (() => { const i = inp('refId', 'رقم التعميم أو تعليمات العمل، أو «لا يوجد»'); i.setAttribute('list', 'libList'); return i; })(),
       h('div', { class: 'muted' }, 'إذا الخطأ ما له تعميم ولا تعليمات عمل اكتب «لا يوجد»، ويكون نوع الخطأ «إجرائي». والخطأ الإجرائي يُحال لدعم الإجراءات.'),
       h('datalist', { id: 'libList' }, h('option', { value: C.NO_REF }, 'ما له مرجع'), Object.values(S.view.records || {}).filter((r) => r.type === 'library' && r.state === 'ساري').map((r) => h('option', { value: r.refId }, r.title || '')))),
+    h('label', { class: 'field-green' }, 'قابل للتصحيح (إلزامي)', h('select', { name: 'correctable' }, h('option', { value: '' }, '— نعم أو لا —'), C.CORRECTABLE.map((t) => h('option', { selected: s.correctable === t }, t))), h('div', { class: 'muted' }, 'هل الجهة المعالجة تقدر تصحح الخطأ في الطلب؟ التصحيح نفسه عندهم.')),
     h('label', { class: 'field-green' }, 'وصف عدم المطابقة', ta('ncDesc')), h('label', { class: 'field-green' }, 'البيانات المراد تصحيحها', ta('toCorrect')));
   const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
   const sync = () => { ncBox.hidden = dec.value !== C.DECISIONS.NC; naBox.hidden = dec.value !== C.DECISIONS.NA; };
@@ -448,7 +449,7 @@ const ARCH_COLS = [
   ['registrarLicense', 'رخصة المسجل', 'blue'], ['qcMonitor', 'مراقب الجودة', 'blue'], ['holdReason', 'سبب التعليق', 'blue'],
   ['evaluatorName', 'مقيم الجودة', ''], ['drawDate', 'تاريخ السحب', ''],
   ['evalDate', 'تاريخ التقييم', 'green'], ['decision', 'قرار مقيم الجودة', 'green'], ['naReason', 'سبب عدم القابلية', 'green'], ['ncReason', 'سبب عدم المطابقة', 'green'],
-  ['ncDesc', 'وصف عدم المطابقة', 'green'], ['errorType', 'نوع الخطأ', 'green'], ['severity', 'الدرجة', 'green'], ['refType', 'نوع المرجع', 'green'], ['refId', 'رقم المرجع', 'green'], ['evalOps', 'عدد العمليات (المقيّم)', 'green'],
+  ['ncDesc', 'وصف عدم المطابقة', 'green'], ['errorType', 'نوع الخطأ', 'green'], ['severity', 'الدرجة', 'green'], ['refType', 'نوع المرجع', 'green'], ['refId', 'رقم المرجع', 'green'], ['correctable', 'قابل للتصحيح', 'green'], ['evalOps', 'عدد العمليات (المقيّم)', 'green'],
   ['toCorrect', 'البيانات المراد تصحيحها', 'green'], ['notes', 'الملاحظات والمقترحات', 'green'],
   ['ncNo', 'رقم الملاحظة', ''], ['ncState', 'حالة عدم المطابقة', ''],
   ['reviewDecision', 'قرار المراجعة الثانية', ''], ['reviewAgree', 'متفق؟', ''], ['reviewReply', 'رد المقيّم على المراجعة', ''], ['disputeNote', 'نتيجة المعايرة', ''],
@@ -493,11 +494,11 @@ function tabNc() {
     h('div', { class: 'card' }, h('h2', {}, 'حالات عدم المطابقة'),
       h('div', { class: 'row' }, h('label', {}, 'الحالة', h('select', { onchange: (e) => { F.state = e.target.value; renderTab(); } }, h('option', { value: '' }, 'الكل'), Object.entries(NC_STATE).map(([k, t]) => h('option', { value: k, selected: F.state === k }, t)))),
         can('ncNotify') ? h('button', { class: 'btn gold', onclick: () => picks.size ? run(() => act('ncNotify', { ids: [...picks] }), (r) => `تبلّغ ${r.sent}`) : toast('أشّر على الحالات أول', true) }, 'تبليغ عدم المطابقة بالمؤشر عليه') : null,
-        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'نوع المرجع', 'رقم المرجع', 'يُحال لدعم الإجراءات', 'الحالة', 'تاريخ التبليغ'],
-          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, s.refType || '', s.refId || '', s.errorType === 'إجرائي' ? 'نعم' : '', NC_STATE[s.ncState], s.ncSentAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
-      table(['', 'رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'السبب', 'التصحيح المطلوب', 'النوع', 'المرجع', 'الحالة', 'التبليغ'],
+        h('button', { class: 'btn sec', onclick: () => exportDialog([{ name: 'عدم المطابقة', headers: ['رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'سبب عدم المطابقة', 'الوصف', 'التصحيح المطلوب', 'نوع الخطأ', 'الدرجة', 'نوع المرجع', 'رقم المرجع', 'قابل للتصحيح', 'يُحال لدعم الإجراءات', 'الحالة', 'تاريخ التبليغ'],
+          rows: rows.map((s) => [s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.ncDesc, s.toCorrect, s.errorType, s.severity, s.refType || '', s.refId || '', s.correctable || '', s.errorType === 'إجرائي' ? 'نعم' : '', NC_STATE[s.ncState], s.ncSentAt]) }], 'عدم-المطابقة.xlsx') }, 'تصدير Excel')),
+      table(['', 'رقم الملاحظة', 'رقم الحالة', 'رقم العقار', 'الخدمة', 'تاريخ التقييم', 'السبب', 'التصحيح المطلوب', 'النوع', 'المرجع', 'قابل للتصحيح', 'الحالة', 'التبليغ'],
         rows.map((s) => [can('ncNotify') && s.ncState === 'open' ? h('input', { type: 'checkbox', onchange: (e) => (e.target.checked ? picks.add(s.id) : picks.delete(s.id)) }) : '',
-          s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.toCorrect || s.ncDesc, s.errorType, refText(s), NC_STATE[s.ncState], s.ncSentAt || '']))));
+          s.ncNo, s.caseNo, s.propertyNo, svcName(s.service), s.evalDate, s.ncReason, s.toCorrect || s.ncDesc, s.errorType, refText(s), s.correctable || '—', NC_STATE[s.ncState], s.ncSentAt || '']))));
 }
 
 // ------------------------------------------------ المراجعة الثانية
@@ -549,9 +550,10 @@ function reviewDialog(r) {
   reason.addEventListener('change', () => { const c = cats.find((c) => catKey(c) === reason.value); if (c) { if (C.ERROR_TYPES.includes(c.type)) etype.value = c.type; if (c.severity) sev.value = c.severity; } });
   const rtype = h('select', { name: 'refType' }, h('option', { value: '' }, '— تعميم أو تعليمات العمل —'), C.REF_TYPES.map((t) => h('option', {}, t)));
   const rid = h('input', { name: 'refId', placeholder: 'رقم التعميم أو تعليمات العمل، أو «لا يوجد»' });
+  const corr = h('select', { name: 'correctable' }, h('option', { value: '' }, '— نعم أو لا —'), C.CORRECTABLE.map((t) => h('option', {}, t)));
   const naR = h('select', { name: 'naReason' }, h('option', { value: '' }, '— السبب —'), C.NA_REASONS.map((x) => h('option', {}, x)));
   const ncBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم المطابقة', reason), h('label', { class: 'field-green' }, 'نوع الخطأ', etype), h('label', { class: 'field-green' }, 'الدرجة', sev),
-    h('label', { class: 'field-green' }, 'نوع المرجع (إلزامي)', rtype), h('label', { class: 'field-green' }, 'رقم المرجع (إلزامي)', rid));
+    h('label', { class: 'field-green' }, 'نوع المرجع (إلزامي)', rtype), h('label', { class: 'field-green' }, 'رقم المرجع (إلزامي)', rid), h('label', { class: 'field-green' }, 'قابل للتصحيح (إلزامي)', corr));
   const naBox = h('div', { class: 'form-grid' }, h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', naR));
   const sync = () => { ncBox.hidden = dec.value !== C.DECISIONS.NC; naBox.hidden = dec.value !== C.DECISIONS.NA; }; dec.addEventListener('change', sync); sync();
   const note = h('textarea', { class: 'ar', placeholder: 'سبب قرارك (يوصل للمقيّم إذا اختلفتوا)' });
@@ -559,7 +561,7 @@ function reviewDialog(r) {
     h('div', { class: 'form-grid' }, C.SN_FIELDS.filter((f) => s[f.key]).map((f) => h('label', { class: 'field-blue' }, f.label, h('div', { class: 'ro' }, s[f.key])))),
     h('label', { class: 'field-green' }, 'قرارك', dec), ncBox, naBox, note],
   [['حفظ', async () => !!(await run(() => act('reviewSave', { id: r.id, decision: dec.value, note: note.value,
-    data: { ncReason: reason.value, errorType: etype.value, severity: sev.value, refType: rtype.value, refId: rid.value, naReason: naR.value } }),
+    data: { ncReason: reason.value, errorType: etype.value, severity: sev.value, refType: rtype.value, refId: rid.value, correctable: corr.value, naReason: naR.value } }),
     (x) => (x.agree ? 'متفق مع المقيّم' : 'مختلف مع المقيّم: صار قرارك، وراح للمقيّم إشعار')))]]);
 }
 
@@ -588,7 +590,7 @@ function replyDialog(s) {
   const field = (l, v) => h('div', {}, h('div', { class: 'muted' }, l), h('div', {}, v || '—'));
   openDialog(`نتيجة المراجعة الثانية: ${s.caseNo}`, [
     h('div', { class: 'form-grid' }, field('قرارك', origDec(s)), field('مرجعك', refText(s.evalOriginal || {})), field('قرار المراجع', `${s.reviewDecision} (${LEVEL[s.reviewLevel] || ''})`),
-      field('السبب', [revF(s).ncReason, revF(s).naReason].filter(Boolean).join(' — ')), field('مرجع المراجع', refText(revF(s))), field('ملاحظة المراجع', s.reviewNote), field('آخر موعد للرد', s.reviewReplyDue)),
+      field('السبب', [revF(s).ncReason, revF(s).naReason].filter(Boolean).join(' — ')), field('مرجع المراجع', refText(revF(s))), field('قابل للتصحيح (المراجع)', revF(s).correctable), field('ملاحظة المراجع', s.reviewNote), field('آخر موعد للرد', s.reviewReplyDue)),
     h('label', {}, 'إذا بتعترض', why)],
     [['موافق', async () => !!await run(() => act('replyReview', { id: s.id, agree: true }), 'انسجلت موافقتك')],
       ['أعترض', async () => !!await run(() => act('replyReview', { id: s.id, agree: false, reason: why.value }), 'انسجل اعتراضك، ويوصل للقائد والمشرف')]]);
@@ -709,6 +711,7 @@ function tabReports() {
     { name: 'المقيّمين', headers: ['المقيّم', 'المنجز', 'مطابق', 'غير مطابق', 'غير قابل', 'أيام العمل', 'المتوسط اليومي', 'نسبة المستهدف'], rows: R.evaluators.map((e) => [e.name, e.done, e.ok, e.nc, e.na, e.days, e.avg, e.pct + '%']) },
     { name: 'الخدمات', headers: ['الخدمة والقناة', 'المقيّم', 'مطابق', 'غير مطابق', 'نسبة المطابقة'], rows: R.byService.map((x) => [x.k, x.done, x.ok, x.nc, x.rate + '%']) },
     { name: 'أسباب عدم المطابقة', headers: ['السبب', 'العدد'], rows: R.byReason },
+    { name: 'قابل للتصحيح', headers: ['قابل للتصحيح', 'العدد'], rows: R.byCorrectable },
     { name: 'باليوم', headers: ['اليوم', 'المقيّم'], rows: R.byDay },
     { name: 'الاعتراضات', headers: ['رقم الحالة', 'المقيّم', 'قرار المقيّم', 'مرجع المقيّم', 'قرار المراجع', 'مرجع المراجع', 'الرد', 'سبب الاعتراض', 'الحالة', 'نتيجة المعايرة'],
       rows: Object.values(S.view.samples).filter((s) => s.reviewReply && !s.blind && s.reviewAt >= F.from && s.reviewAt <= F.to).map((s) => [s.caseNo, empName(s.evaluatorId), origDec(s), refText(s.evalOriginal || {}, ''),
@@ -727,7 +730,7 @@ function tabReports() {
     h('div', { class: 'card' }, h('h2', {}, 'المقيّمين (أخضر ≥ ' + S.view.settings.statusGreen + '%، أصفر ≥ ' + S.view.settings.statusYellow + '%، أحمر أقل)'),
       table(['', 'المقيّم', 'المنجز', 'مطابق', 'غير مطابق', 'غير قابل', 'أيام', 'المتوسط اليومي', 'من المستهدف'], R.evaluators.map((e) => [h('span', { class: 'light ' + e.light }), e.name, e.done, e.ok, e.nc, e.na, e.days, e.avg, e.pct + '%']))),
     h('div', { class: 'card' }, h('h2', {}, 'المطابقة حسب الخدمة والقناة'), table(['الخدمة والقناة', 'المقيّم', 'مطابق', 'غير مطابق', 'النسبة'], R.byService.map((x) => [x.k, x.done, x.ok, x.nc, x.rate + '%']))),
-    h('div', { class: 'card' }, h('h2', {}, 'أسباب عدم المطابقة'), table(['السبب', 'العدد'], R.byReason), h('h3', {}, 'نوع الخطأ'), table(['النوع', 'العدد'], R.byType)));
+    h('div', { class: 'card' }, h('h2', {}, 'أسباب عدم المطابقة'), table(['السبب', 'العدد'], R.byReason), h('h3', {}, 'نوع الخطأ'), table(['النوع', 'العدد'], R.byType), h('h3', {}, 'قابل للتصحيح'), table(['قابل للتصحيح', 'العدد'], R.byCorrectable)));
 }
 
 // ------------------------------------------------ الإعدادات
