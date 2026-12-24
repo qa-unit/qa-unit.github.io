@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.16';
+export const VERSION = '0.17';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -670,8 +670,9 @@ export const ACTIONS = {
     } else {
       row.status = 'evaluated'; row.closedDate = today;
       const done = isDone(s);
-      row.needsApproval = d.decision === DECISIONS.NA && done ? 'pending' : '';
-      row.counted = !(d.decision === DECISIONS.NA && done);
+      // 0.17: كل «غير قابل» (مكتمل أو لا) يحتاج اعتماد القائد، وما ينحسب من المستهدف (المقيّم ياخذ بداله من الاحتياط)
+      row.needsApproval = d.decision === DECISIONS.NA ? (s.needsApproval === 'approved' && s.decision === DECISIONS.NA && s.naReason === d.naReason ? 'approved' : 'pending') : '';
+      row.counted = d.decision !== DECISIONS.NA;
       if (d.decision === DECISIONS.NC && needsConfirm(db.settings, row) && s.ncConfirm !== 'confirmed') {
         // ينتظر مصادقة القائد: ما ينحسب ولا يروح لعدم المطابقة لين يصادق
         row.ncConfirm = 'pending'; row.ncConfirmDue = addWorkDays(today, db.settings.ncConfirmDays || 1);
@@ -715,7 +716,7 @@ export const ACTIONS = {
     else {
       if (!NA_REASONS.includes(naReason)) throw new Error('اختر السبب');
       const o = { naReason, naOutcome: norm(naOutcome) }; { const p = naProblem(s, o); if (p) throw new Error(p); }
-      row = { ...s, status: 'evaluated', decision: DECISIONS.NA, naReason, naOutcome: o.naOutcome, notes: [s.notes, note].filter(Boolean).join(' | '), closedDate: todayRiyadh(), counted: true };
+      row = { ...s, status: 'evaluated', decision: DECISIONS.NA, naReason, naOutcome: o.naOutcome, notes: [s.notes, note].filter(Boolean).join(' | '), closedDate: todayRiyadh(), counted: false, needsApproval: 'approved', approvedBy: user.id };
     }
     T.put('samples', row); T.log('pending', `${s.caseNo}: ${outcome === 'received' ? 'وصل المستند' : 'غير قابل للتقييم - ' + naReason}`, { sampleId: id });
     return { changes: T.changes, result: row };

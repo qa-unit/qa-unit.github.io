@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.16';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.16';
-import { buildXlsx, download } from './xlsx.js?v=0.16';
-import { demoPaste } from './demo.js?v=0.16';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.16';
+import * as C from './core.js?v=0.17';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.17';
+import { buildXlsx, download } from './xlsx.js?v=0.17';
+import { demoPaste } from './demo.js?v=0.17';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.17';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -130,7 +130,7 @@ function tabToday() {
   const d = today(); const st = S.view.settings;
   const all = Object.values(S.view.samples);
   const drawnToday = all.filter((s) => s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE);
-  const doneToday = all.filter((s) => s.status === 'evaluated' && s.closedDate === d);
+  const doneToday = all.filter((s) => s.status === 'evaluated' && s.closedDate === d && s.counted !== false);
   const present = (S.view.presence?.[d] || []).length;
   const target = present * st.perEvaluator;
   const waiting = all.filter((s) => s.status === 'waiting');
@@ -141,7 +141,7 @@ function tabToday() {
     if (!s.evaluatorId) continue;
     const p = (per[s.evaluatorId] ||= { given: 0, done: 0, wait: 0 });
     if (s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE) p.given++;
-    if (s.status === 'evaluated' && s.closedDate === d) p.done++;
+    if (s.status === 'evaluated' && s.closedDate === d && s.counted !== false) p.done++;
     if (s.status === 'waiting') p.wait++;
   }
   const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -161,7 +161,7 @@ function tabToday() {
     (waiting.length || naPending.length) && can('decidePending') ? h('div', { class: 'card' }, h('h2', {}, 'يحتاج قرار القائد'), h('div', { class: 'muted' }, 'القائد هو المسؤول عن القرار، والمشرف المحاسب عليه ويقدر يعدّل.'),
       waiting.length ? h('div', {}, h('h3', {}, `بانتظار مستند (المهلة ${st.pendingDocDays} يوم عمل)`), table(['رقم الحالة', 'المقيّم', 'من', 'آخر موعد', ''],
         waiting.map((s) => [s.caseNo, empName(s.evaluatorId), s.waitSince, h('span', { class: s.waitDue < d ? 'err' : '' }, s.waitDue), h('button', { class: 'btn sec', onclick: () => pendingDialog(s) }, 'قرار')]))) : null,
-      naPending.length ? h('div', {}, h('h3', {}, 'طلب مكتمل صار «غير قابل للتقييم» — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'نتيجة الطلب', 'السبب', 'الملاحظة', ''],
+      naPending.length ? h('div', {}, h('h3', {}, '«غير قابل للتقييم» — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'نتيجة الطلب', 'السبب', 'الملاحظة', ''],
         naPending.map((s) => [s.caseNo, empName(s.evaluatorId), s.naOutcome || C.fileOutcome(s) || '—', s.naReason, s.notes, h('span', {}, h('button', { class: 'btn', onclick: () => run(() => act('approveNA', { id: s.id, approve: true }), 'تم الاعتماد') }, 'اعتماد'), ' ',
           h('button', { class: 'btn sec', onclick: () => run(() => act('approveNA', { id: s.id, approve: false }), 'رجع للمقيّم') }, 'إرجاع'))]))) : null) : null);
 }
@@ -364,7 +364,7 @@ function tabMine() {
   const results = rows.filter((s) => s.reviewReply && (C.replyState(s, today()) === 'pending' || (s.reviewReply === 'object' && !s.disputeOutcome) || (s.reviewAt || '') >= C.addDays(today(), -30)))
     .sort((a, b) => (b.reviewAt || '').localeCompare(a.reviewAt || ''));
   return h('div', {}, results.length ? myReviewCard(results) : null,
-    h('div', { class: 'grid' }, kpi('باقي علي', open.filter((s) => s.sampleType !== C.SAMPLE_TYPES.RESERVE).length), kpi('خلصت اليوم', done.length), kpi('المستهدف', S.view.settings.perEvaluator), kpi('احتياط', open.filter((s) => s.sampleType === C.SAMPLE_TYPES.RESERVE).length)),
+    h('div', { class: 'grid' }, kpi('باقي علي', open.filter((s) => s.sampleType !== C.SAMPLE_TYPES.RESERVE).length), kpi('خلصت اليوم (ينحسب)', done.filter((s) => s.counted !== false).length), kpi('المستهدف', S.view.settings.perEvaluator), kpi('احتياط', open.filter((s) => s.sampleType === C.SAMPLE_TYPES.RESERVE).length)),
     h('div', { class: 'card' }, h('h2', {}, 'الطلبات الموزعة لي'), h('div', { class: 'muted' }, 'المعلقة أول. الاحتياط آخر شي، تفتحه بس إذا خلصت أو طلب ما ينفع.'),
       open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : s.ncConfirm === 'returned' ? h('span', { class: 'err' }, 'رجّعه القائد: ' + s.returnReason) : '']), { onRow: (i) => evalDialog(open[i]) })
         : h('div', { class: 'muted' }, 'ما عليك شي حالياً.')),
@@ -387,7 +387,8 @@ function naFields(s, { cur = s.naReason, curOut = s.naOutcome } = {}) {
   const parts = [];
   if (done) parts.push(fo ? h('label', { class: 'field-blue' }, 'نتيجة الطلب (من السيرفس)', h('div', { class: 'ro' }, fo)) : h('label', { class: 'field-green' }, 'نتيجة الطلب (إلزامي)', outSel));
   parts.push(h('label', { class: 'field-green' }, 'سبب عدم القابلية للتقييم', reason));
-  if (done) parts.push(h('div', { class: 'muted' }, 'الطلب مكتمل: الملغي يقبل الأسباب الأربعة، والمقبول والمرفوض «بيانات ناقصة» أو «تعذّر فتح الطلب تقنياً» بس. ويحتاج اعتماد القائد.'));
+  if (done) parts.push(h('div', { class: 'muted' }, 'الطلب مكتمل: الملغي يقبل الأسباب الأربعة، والمقبول والمرفوض «بيانات ناقصة» أو «تعذّر فتح الطلب تقنياً» بس.'));
+  parts.push(h('div', { class: 'muted' }, '«غير قابل» يحتاج اعتماد القائد، وما ينحسب من مستهدفك: خذ بداله طلب من الاحتياط.'));
   return { parts, reason, outSel };
 }
 
