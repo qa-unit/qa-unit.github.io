@@ -99,3 +99,14 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-start; margin-t
 .log-diff b { color: var(--ink); }
 .login .card input { width: 100%; }
 .note.warn { background: #fdf0ec; border-color: #f0c7b8; border-inline-start-color: var(--brick); }
+
+/* 0.18: شريط المستهدف اليومي */
+.tbar { position: relative; height: 26px; min-width: 210px; background: #e3eaf1; border-radius: 6px; margin: 14px 0 4px; overflow: visible; }
+.tbar i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 6px; background: #b4552f; }
+.tbar.met i { background: var(--ok); }
+.tbar b { position: absolute; inset-inline-start: 8px; top: 2px; color: #fff; font-size: 14px; text-shadow: 0 0 3px rgba(0,0,0,.65); }
+.tbar s { position: absolute; top: -14px; bottom: -2px; border-inline-start: 2px solid var(--ink); font-size: 11px; line-height: 13px; padding-inline-start: 3px; text-decoration: none; font-weight: 700; }
+.lv { font-weight: 700; white-space: nowrap; color: #9a3d1c; } .lv.met { color: #17703a; }
+.dtext p { margin: 0 0 6px; font-size: 16px; line-height: 1.8; }
+@media print { .tabsbar, .noprint, .who, #localbar, .toast, .demo-bar { display: none !important; } body { background: #fff; } .card { break-inside: avoid; box-shadow: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+.daily .tbl-wrap { max-height: none; } .daily .grid { margin-bottom: 16px; }
