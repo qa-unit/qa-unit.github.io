@@ -329,6 +329,8 @@ export const CAN = {
   users: ['admin'],
   employees: ['admin', 'supervisor'],
   reports: ['admin', 'supervisor', 'leader', 'excellence', 'excLead', 'distributor'],
+  // 0.18: تقرير الملاحظات المخصص (يطلع من الصفحة ويرسل للتحسين المستمر، وهم ما يدخلون الصفحة)
+  findingsReport: ['admin', 'supervisor', 'leader', 'excellence', 'excLead'],
   viewLog: ['admin', 'supervisor', 'leader', 'excellence', 'excLead'],
   archiveAll: ['admin', 'supervisor', 'leader', 'excellence', 'excLead', 'distributor'],
 };
@@ -1156,38 +1158,6 @@ function diffVals(prev, next) {
 function pick(o, keys) { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; }
 function blind(s) { const r = { ...s }; for (const f of EVAL_FIELDS) delete r[f.key]; delete r.evaluatorId; delete r.evaluatorName; r.blind = true; return r; }
 
-// ---------------------------------------------------------------- التقرير اليومي (0.18)
-// المنجز = كل طلب قفله المقيّم اليوم وينحسب له. نسبة عدم المطابقة = غير مطابق ÷ (مطابق + غير مطابق)،
-// بدون العينة الانتقائية الموجهة (لأنها مختارة). اللي ينتظر مصادقة القائد محسوب، والنسبة تنكتب «مبدئية» لين يصادق
-// (لو استبعدناه تطلع النسبة 0% كل يوم قبل المصادقة، وهذا مضلل).
-export function ncRate(rows) {
-  const r = rows.filter((s) => s.sampleType !== SAMPLE_TYPES.DIRECTED && [DECISIONS.OK, DECISIONS.NC].includes(s.decision));
-  const nc = r.filter((s) => s.decision === DECISIONS.NC), pending = nc.filter((s) => s.ncConfirm === 'pending').length;
-  return { base: r.length, nc: nc.length, pending, rate: r.length ? nc.length / r.length : null };
-}
-export function targetLevel(done, st) { return done >= st.perEvaluator ? 'met' : 'below'; }
-export function dailyReport(view, day) {
-  const st = view.settings, target = st.perEvaluator;
-  const all = Object.values(view.samples).filter((s) => !s.blind);
-  const done = all.filter((s) => s.status === 'evaluated' && s.closedDate === day && s.counted !== false && s.decision !== DECISIONS.NA);
-  // طلبات عليها مراجعة ثانية مفتوحة: صاحبها مخفي عن القائد، فتنحسب بالإجمالي بدون اسم
-  const hidden = Object.values(view.samples).filter((s) => s.blind && s.status === 'evaluated' && s.closedDate === day && s.counted !== false).length;
-  const given = all.filter((s) => s.drawDate === day && s.sampleType !== SAMPLE_TYPES.RESERVE && s.evaluatorId);
-  const present = new Set(view.presence?.[day] || []);
-  const ids = [...new Set([...present, ...given.map((s) => s.evaluatorId), ...done.map((s) => s.evaluatorId)])].filter(Boolean);
-  const people = ids.map((id) => {
-    const d = done.filter((s) => s.evaluatorId === id), n = (x) => d.filter((s) => s.decision === x).length;
-    return { id, name: view.employees[id]?.name || id, present: present.has(id), given: given.filter((s) => s.evaluatorId === id).length, done: d.length, ok: n(DECISIONS.OK), nc: n(DECISIONS.NC), na: n(DECISIONS.NA),
-      confirm: d.filter((s) => s.ncConfirm === 'pending').length, wait: all.filter((s) => s.evaluatorId === id && s.status === 'waiting').length, left: Math.max(0, target - d.length), level: targetLevel(d.length, st), rate: ncRate(d) };
-  }).sort((a, b) => b.done - a.done || a.name.localeCompare(b.name, 'ar'));
-  const count = (f) => Object.entries(done.filter((s) => s.decision === DECISIONS.NC).reduce((o, s) => { const k = f(s) || '—'; o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]);
-  const bySvc = [...new Set(done.map((s) => s.service))].map((k) => { const r = done.filter((s) => s.service === k); return { k, done: r.length, ...ncRate(r) }; }).sort((a, b) => b.done - a.done);
-  // اللي أنجز وما انسجل حضوره محسوب بالمستهدف، عشان البسط والمقام لنفس الناس
-  const team = people.filter((p) => p.present || p.done), n = team.length;
-  return { day, target, present: n, unmarked: team.filter((p) => !p.present).length, hidden, people, done: done.length + hidden, total: n * target, met: team.filter((p) => p.level === 'met').length,
-    given: given.length, rate: ncRate(done), confirm: done.filter((s) => s.ncConfirm === 'pending').length, waiting: all.filter((s) => s.status === 'waiting').length, holds: all.filter((s) => s.sampleType === SAMPLE_TYPES.HOLD && s.status !== 'evaluated').length, reasons: count((s) => s.ncReason), services: bySvc };
-}
-
 // ---------------------------------------------------------------- التقارير
 export function report(view, { from, to, kind = '' }) {
   const st = view.settings;
@@ -1236,6 +1206,59 @@ export function report(view, { from, to, kind = '' }) {
       overturned: disp.filter((s) => s.disputeOutcome === 'evaluator').length, inquiries: disp.filter((s) => s.inquirySince).length,
       inquiriesLate: disp.filter((s) => s.inquirySince && (s.inquiryLate || (s.disputeInquiry === 'open' && todayRiyadh() > s.inquiryDue))).length },
     waiting: S.filter((s) => s.status === 'waiting').map((s) => ({ caseNo: s.caseNo, due: s.waitDue, late: s.waitDue < todayRiyadh() })),
+  };
+}
+
+// ---------------------------------------------------------------- 0.18: تقرير الملاحظات المخصص
+// يختار الفترة والقرار والأسباب والفلاتر، ويطلع جدول الحالات والملخصات. بدون اسم المقيّم أبداً.
+export const FINDINGS_FILTERS = [
+  ['decisions', 'القرار'], ['services', 'الخدمة'], ['channels', 'الجهة المعالجة'], ['reasons', 'سبب عدم المطابقة'],
+  ['errorTypes', 'نوع الخطأ'], ['severities', 'الدرجة'], ['correctable', 'قابل للتصحيح'], ['refTypes', 'المرجع'], ['sampleTypes', 'نوع العينة'],
+];
+const refKind = (s) => (s.refId === NO_REF ? 'بدون مرجع («لا يوجد»)' : s.refType || '—');
+const svcLabel = (c) => SERVICES.find((x) => x.code === c)?.name || c || '—';
+export function findingsOptions(view) {
+  const S = Object.values(view.samples).filter((s) => !s.blind && s.status === 'evaluated');
+  const uniq = (f) => [...new Set(S.map(f).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'ar'));
+  const listReasons = (view.lists?.categories || []).filter((c) => !c.pending && c.item).map((c) => (c.group ? `${c.group} — ${c.item}` : c.item));
+  return {
+    decisions: [DECISIONS.NC, DECISIONS.OK, DECISIONS.NA],
+    services: SERVICES.map((x) => x.code), channels: [...new Set([...CHANNELS, ...uniq((s) => s.channel)])],
+    reasons: [...new Set([...uniq((s) => s.ncReason), ...listReasons])],
+    errorTypes: ERROR_TYPES, severities: SEVERITIES, correctable: CORRECTABLE, refTypes: [...REF_TYPES, 'بدون مرجع («لا يوجد»)'],
+    sampleTypes: [SAMPLE_TYPES.RANDOM, SAMPLE_TYPES.DIRECTED, SAMPLE_TYPES.HOLD, SAMPLE_TYPES.RESERVE],
+  };
+}
+export function findingsReport(view, F = {}) {
+  const from = F.from || '0000', to = F.to || '9999';
+  const has = (k, v) => !(F[k] || []).length || F[k].includes(v);
+  const decisions = (F.decisions || []).length ? F.decisions : [DECISIONS.NC];
+  // الأساس: المقيّم في الفترة (والغير مطابق اللي ينتظر مصادقة القائد ما يدخل)
+  const base = Object.values(view.samples).filter((s) => !s.blind && s.status === 'evaluated' && s.closedDate && s.closedDate >= from && s.closedDate <= to
+    && s.ncConfirm !== 'pending' && has('services', s.service) && has('channels', s.channel) && has('sampleTypes', s.sampleType));
+  const assess = base.filter((s) => [DECISIONS.OK, DECISIONS.NC].includes(s.decision));
+  const ncBase = assess.filter((s) => s.decision === DECISIONS.NC).length;
+  const isNC = (s) => s.decision === DECISIONS.NC;
+  const rows = base.filter((s) => decisions.includes(s.decision)
+    && (!isNC(s) || (has('reasons', s.ncReason) && has('errorTypes', s.errorType) && has('severities', s.severity) && has('correctable', s.correctable) && has('refTypes', refKind(s)))))
+    .sort((a, b) => (a.closedDate + a.caseNo).localeCompare(b.closedDate + b.caseNo));
+  const count = (f) => { const m = {}; for (const s of rows) { const k = f(s) || '—'; m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const ncRows = rows.filter(isNC);
+  const cnt = (f) => { const m = {}; for (const s of ncRows) { const k = f(s) || '—'; m[k] = (m[k] || 0) + 1; } return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  // حسب الخدمة والجهة: عدد المقيّم وعدد غير المطابق ونسبته (من نفس الأساس)
+  const bySvc = {};
+  for (const s of assess) { const k = svcLabel(s.service) + ' - ' + (s.channel || '—'); const v = (bySvc[k] ||= { k, assessed: 0, nc: 0, found: 0 }); v.assessed++; if (isNC(s)) v.nc++; }
+  for (const s of rows) { const k = svcLabel(s.service) + ' - ' + (s.channel || '—'); (bySvc[k] ||= { k, assessed: 0, nc: 0, found: 0 }).found++; }
+  const byMonth = count((s) => s.closedDate.slice(0, 7));
+  return {
+    from: F.from, to: F.to, decisions, evaluated: base.length, assessed: assess.length, ncAll: ncBase,
+    ncRate: assess.length ? ncBase / assess.length : null, found: rows.length, ncFound: ncRows.length,
+    byReason: cnt((s) => s.ncReason), byType: cnt((s) => s.errorType), bySeverity: cnt((s) => s.severity), byCorrectable: cnt((s) => s.correctable), byRef: cnt(refKind),
+    byDecision: count((s) => s.decision), byChannel: count((s) => s.channel), byMonth,
+    byService: Object.values(bySvc).map((v) => ({ ...v, rate: v.assessed ? Math.round((v.nc / v.assessed) * 100) : 0 })).sort((a, b) => b.found - a.found || b.assessed - a.assessed),
+    rows: rows.map((s) => ({ caseNo: s.caseNo, service: svcLabel(s.service), channel: s.channel || '', sampleType: s.sampleType || '', evalDate: s.closedDate, decision: s.decision,
+      ncReason: s.ncReason || '', ncDesc: s.ncDesc || '', errorType: s.errorType || '', severity: s.severity || '', refType: s.refId === NO_REF ? '' : s.refType || '', refId: s.refId || '',
+      correctable: s.correctable || '', toCorrect: s.toCorrect || '', naReason: s.naReason || '', notes: s.notes || '', auditor: s.auditor || '', registrar: s.registrar || '' })),
   };
 }
 

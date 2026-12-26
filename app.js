@@ -104,7 +104,8 @@ function tabsFor() {
   if (can('ncNotify') || can('archiveAll')) t.push(['nc', 'عدم المطابقة']);
   if (can('review') || can('reviewDraw')) t.push(['review', 'المراجعة الثانية']);
   t.push(['excellence', can('excellence') ? 'تميز العمليات' : 'الاستفسارات والمكتبة']);
-  if (can('reports')) { t.push(['daily', 'التقرير اليومي']); t.push(['reports', 'التقارير']); }
+  if (can('reports')) t.push(['reports', 'التقارير']);
+  if (can('findingsReport')) t.push(['findings', 'تقرير الملاحظات']);
   if (can('settings') || can('employees') || can('editReasons')) t.push(['settings', 'الإعدادات']);
   if (can('viewLog')) t.push(['log', 'سجل العمليات']);
   return t;
@@ -121,26 +122,40 @@ function renderTabs() {
 }
 function renderTab() {
   const m = $('#main');
-  const fn = { today: tabToday, draw: tabDraw, mine: tabMine, archive: tabArchive, nc: tabNc, review: tabReview, reports: tabReports, daily: tabDaily, settings: tabSettings, log: tabLog, excellence: tabExcellence }[S.tab];
+  const fn = { today: tabToday, draw: tabDraw, mine: tabMine, archive: tabArchive, nc: tabNc, review: tabReview, reports: tabReports, findings: tabFindings, settings: tabSettings, log: tabLog, excellence: tabExcellence }[S.tab];
   m.replaceChildren(fn ? fn() : h('div', { class: 'card' }, 'ما فيه شي لدورك هنا.'));
 }
 
 // ------------------------------------------------ لوحة اليوم
 function tabToday() {
-  const d = today();
+  const d = today(); const st = S.view.settings;
   const all = Object.values(S.view.samples);
   const drawnToday = all.filter((s) => s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE);
   const doneToday = all.filter((s) => s.status === 'evaluated' && s.closedDate === d && s.counted !== false);
-  const R = C.dailyReport(S.view, d);
+  const present = (S.view.presence?.[d] || []).length;
+  const target = present * st.perEvaluator;
   const waiting = all.filter((s) => s.status === 'waiting');
   const naPending = all.filter((s) => s.needsApproval === 'pending');
   const holdsOpen = all.filter((s) => s.sampleType === C.SAMPLE_TYPES.HOLD && s.status !== 'evaluated');
+  const per = {};
+  for (const s of all.filter((s) => s.drawDate === d || s.closedDate === d)) {
+    if (!s.evaluatorId) continue;
+    const p = (per[s.evaluatorId] ||= { given: 0, done: 0, wait: 0 });
+    if (s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE) p.given++;
+    if (s.status === 'evaluated' && s.closedDate === d && s.counted !== false) p.done++;
+    if (s.status === 'waiting') p.wait++;
+  }
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const light = (p) => (p >= st.statusGreen ? 'green' : p >= st.statusYellow ? 'yellow' : 'red');
   return h('div', {},
     h('div', { class: 'grid' },
-      kpi('المنجز اليوم', doneToday.length), kpi(`من المستهدف (${R.total})`, pctOf(R.done, R.total)),
-      kpi('وصلوا المستهدف', `${R.met} من ${R.present}`), kpi(R.rate.pending ? 'عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate)), kpi('المسحوب اليوم', drawnToday.length),
+      kpi('الحاضرين اليوم', present), kpi('المستهدف اليوم', target), kpi('المسحوب اليوم', drawnToday.length),
+      kpi('المقيّم اليوم', doneToday.length), kpi('نسبة الإنجاز', pct(doneToday.length, target) + '%'),
       kpi('معلقة ما تقيّمت', holdsOpen.length), kpi('بانتظار مستند', waiting.length), kpi('غير قابل بانتظار اعتماد', naPending.length)),
-    h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { style: 'flex:1' }, 'إنجاز المقيّمين اليوم'), can('reports') ? h('button', { class: 'btn sec', onclick: () => { S.tab = 'daily'; S.dailyDay = d; renderTabs(); renderTab(); } }, 'التقرير اليومي') : null), peopleTable(R)),
+    h('div', { class: 'card' }, h('h2', {}, 'إنجاز المقيّمين اليوم'),
+      Object.keys(per).length ? table(['المقيّم', 'الموزع له', 'المنجز', 'بانتظار مستند', 'الإنجاز', ''],
+        Object.entries(per).map(([id, p]) => { const x = pct(p.done, st.perEvaluator); return [empName(id), p.given, p.done, p.wait, h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, x)}%` })), h('span', {}, h('span', { class: 'light ' + light(x) }), ' ', x + '%')]; }))
+        : h('div', { class: 'muted' }, 'ما فيه توزيع اليوم للحين.')),
     specAlert(d),
     confirmCard(d),
     reviewCounts(), reasonsAlert(),
@@ -150,43 +165,6 @@ function tabToday() {
       naPending.length ? h('div', {}, h('h3', {}, '«غير قابل للتقييم» — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'نتيجة الطلب', 'السبب', 'الملاحظة', ''],
         naPending.map((s) => [s.caseNo, empName(s.evaluatorId), s.naOutcome || C.fileOutcome(s) || '—', s.naReason, s.notes, h('span', {}, h('button', { class: 'btn', onclick: () => run(() => act('approveNA', { id: s.id, approve: true }), 'تم الاعتماد') }, 'اعتماد'), ' ',
           h('button', { class: 'btn sec', onclick: () => run(() => act('approveNA', { id: s.id, approve: false }), 'رجع للمقيّم') }, 'إرجاع'))]))) : null) : null);
-}
-// ------------------------------------------------ المستهدف اليومي (0.18)
-const pctOf = (a, b) => { if (!b) return '—'; const p = Math.round((a / b) * 100); return (a < b && p >= 100 ? 99 : p) + '%'; };
-const fmtRate = (r) => (r.rate == null ? '—' : (Math.round(r.rate * 1000) / 10) + '%');
-const TLEVEL = { met: 'وصل المستهدف', below: 'تحت المستهدف' };
-function targetBar(n) {
-  const a = S.view.settings.perEvaluator, max = Math.max(a * 1.1, n), lv = C.targetLevel(n, S.view.settings), x = (v) => Math.min(100, (v / max) * 100) + '%';
-  return h('div', { class: 'tbar ' + lv, role: 'img', 'aria-label': `${n} طلب من ${a}` }, h('i', { style: `width:${x(n)}` }), h('s', { style: `inset-inline-start:${x(a)}` }, a), h('b', {}, n));
-}
-function peopleTable(R) {
-  return R.people.length ? table(['المقيّم', 'الموزع له', 'المنجز مقابل المستهدف', 'الحالة', 'الباقي', 'مطابق', 'غير مطابق', 'نسبة عدم المطابقة', 'بانتظار مستند'],
-    R.people.map((p) => [p.name + (p.present ? '' : ' (مو مسجل حاضر)'), p.given, targetBar(p.done), h('span', { class: 'lv ' + p.level }, TLEVEL[p.level]), p.left || '', p.ok, p.nc, p.rate.base ? `${fmtRate(p.rate)} (${p.rate.nc} من ${p.rate.base})` : '—', p.wait || '']))
-    : h('div', { class: 'muted' }, 'ما فيه حضور ولا توزيع لهاليوم.');
-}
-function dailyText(R) {
-  const L = [`التقرير اليومي لتقييم العينات، ${R.day}`, `المنجز: ${R.done} طلب من ${R.present} مقيّم.${R.unmarked ? ` منهم ${R.unmarked} أنجز وما انسجل حضوره.` : ''}`, `المستهدف ${R.target} للمقيّم: ${pctOf(R.done, R.total)} (${R.done} من ${R.total})، ووصله ${R.met} من ${R.present}.`,
-    `نسبة عدم المطابقة${R.rate.pending ? ' المبدئية' : ''}: ${fmtRate(R.rate)} (${R.rate.nc} من ${R.rate.base})، بدون العينة الموجهة.${R.rate.pending ? ` منها ${R.rate.pending} تنتظر مصادقة القائد، فالرقم ممكن يتغير.` : ''}`];
-  if (R.reasons.length) L.push(`أكثر الأسباب: ${R.reasons.slice(0, 3).map(([k, n]) => `${k} (${n})`).join('، ')}.`);
-  const low = R.people.filter((p) => (p.present || p.done) && p.level === 'below'); if (R.hidden) L.push(`${R.hidden} طلب عليها مراجعة ثانية مفتوحة: محسوبة في الإجمالي، وصاحبها مخفي. فإنجاز المقيّمين أقل من الفعلي لين تنتهي المراجعة.`); else if (low.length) L.push(`تحت المستهدف: ${low.map((p) => `${p.name} (${p.done})`).join('، ')}.`);
-  L.push(`المفتوح الحين: ${R.holds} معلقة ما تقيّمت، و${R.waiting} بانتظار مستند.`); return L.join('\n');
-}
-function tabDaily() {
-  // يفتح على آخر يوم فيه تقييم (مفيد يوم الجمعة والسبت)
-  const d = (S.dailyDay ||= Object.values(S.view.samples).reduce((m, s) => (s.status === 'evaluated' && s.closedDate > m && s.closedDate <= today() ? s.closedDate : m), '') || today()), R = C.dailyReport(S.view, d);
-  const go = (v) => { S.dailyDay = v; if (S.store.mode === 'cloud' && v < S.store.fromDate) run(() => S.store.loadFrom(v)); else renderTab(); };
-  const sheets = () => [
-    { name: 'الملخص', headers: ['البند', 'القيمة'], rows: [['التاريخ', R.day], ['المقيّمين المحسوبين', R.present], ['منهم ما انسجل حضوره', R.unmarked], ['عليها مراجعة ثانية (بدون اسم)', R.hidden], ['المنجز', R.done], [`المستهدف (${R.target} للمقيّم)`, R.total], ['نسبة المستهدف', pctOf(R.done, R.total)], ['وصلوا المستهدف', R.met], ['غير مطابق', R.rate.nc], ['المقيّم (مطابق + غير مطابق)', R.rate.base], [R.rate.pending ? 'نسبة عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate)], ['منها بانتظار مصادقة القائد', R.rate.pending], ['معلقة ما تقيّمت (الحين)', R.holds], ['بانتظار مستند (الحين)', R.waiting]] },
-    { name: 'المقيّمين', headers: ['المقيّم', 'حاضر', 'الموزع له', 'المنجز', 'الحالة', 'الباقي', 'مطابق', 'غير مطابق', 'غير قابل', 'نسبة عدم المطابقة', 'بانتظار مستند'], rows: R.people.map((p) => [p.name, p.present ? 'نعم' : 'لا', p.given, p.done, TLEVEL[p.level], p.left, p.ok, p.nc, p.na, fmtRate(p.rate), p.wait]) },
-    { name: 'الخدمات', headers: ['الخدمة', 'المنجز', 'غير مطابق', 'نسبة عدم المطابقة'], rows: R.services.map((x) => [svcName(x.k), x.done, x.nc, fmtRate(x)]) },
-    { name: 'أسباب عدم المطابقة', headers: ['السبب', 'العدد'], rows: R.reasons }];
-  return h('div', { class: 'daily' },
-    h('div', { class: 'card noprint' }, h('div', { class: 'row' }, h('button', { class: 'btn sec', onclick: () => go(C.prevWorkDay(d)) }, 'يوم العمل السابق'), h('label', {}, 'اليوم', h('input', { type: 'date', value: d, max: today(), onchange: (e) => e.target.value && go(e.target.value) })), h('button', { class: 'btn sec', onclick: () => go(today()) }, 'روح لليوم'),
-      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(dailyText(R)); toast('انسخ التقرير، الصقه في الإيميل'); } catch { toast('المتصفح منع النسخ', true); } } }, 'نسخ النص'), h('button', { class: 'btn', onclick: () => exportDialog(sheets(), `التقرير اليومي ${d}.xlsx`) }, 'تصدير Excel'), h('button', { class: 'btn sec', onclick: () => print() }, 'طباعة أو PDF'))),
-    h('div', { class: 'card' }, h('h2', {}, `التقرير اليومي، ${d}`), globalThis.__LOCAL__ ? h('div', { class: 'note' }, 'بيانات تجريبية: الأسماء والأرقام مخترعة.') : null, h('div', { class: 'dtext' }, dailyText(R).split('\n').slice(1).map((t) => h('p', {}, t)))),
-    h('div', { class: 'grid' }, kpi('المنجز', R.done), kpi(`من المستهدف (${R.total})`, pctOf(R.done, R.total)), kpi('وصلوا المستهدف', `${R.met} من ${R.present}`), kpi(R.rate.pending ? 'عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate))),
-    h('div', { class: 'card' }, h('h2', {}, 'المقيّمين'), peopleTable(R)),
-    h('div', { class: 'card' }, h('h2', {}, 'حسب الخدمة'), R.services.length ? table(['الخدمة', 'المنجز', 'غير مطابق', 'نسبة عدم المطابقة'], R.services.map((x) => [svcName(x.k), x.done, x.nc, fmtRate(x)])) : h('div', { class: 'muted' }, 'ما فيه تقييم بهاليوم.'), R.reasons.length ? [h('h3', {}, 'أسباب عدم المطابقة'), table(['السبب', 'العدد'], R.reasons)] : null));
 }
 const kpi = (l, v) => h('div', { class: 'kpi' }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 function table(heads, rows, opts = {}) {
@@ -388,7 +366,6 @@ function tabMine() {
     .sort((a, b) => (b.reviewAt || '').localeCompare(a.reviewAt || ''));
   return h('div', {}, results.length ? myReviewCard(results) : null,
     h('div', { class: 'grid' }, kpi('باقي علي', open.filter((s) => s.sampleType !== C.SAMPLE_TYPES.RESERVE).length), kpi('خلصت اليوم (ينحسب)', done.filter((s) => s.counted !== false).length), kpi('المستهدف', S.view.settings.perEvaluator), kpi('احتياط', open.filter((s) => s.sampleType === C.SAMPLE_TYPES.RESERVE).length)),
-    h('div', { class: 'card' }, h('h2', {}, 'إنجازي اليوم'), targetBar(done.filter((s) => s.counted !== false).length)),
     h('div', { class: 'card' }, h('h2', {}, 'الطلبات الموزعة لي'), h('div', { class: 'muted' }, 'المعلقة أول. الاحتياط آخر شي، تفتحه بس إذا خلصت أو طلب ما ينفع.'),
       open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : s.ncConfirm === 'returned' ? h('span', { class: 'err' }, 'رجّعه القائد: ' + s.returnReason) : '']), { onRow: (i) => evalDialog(open[i]) })
         : h('div', { class: 'muted' }, 'ما عليك شي حالياً.')),
@@ -774,6 +751,77 @@ function tabReports() {
       table(['', 'المقيّم', 'المنجز', 'مطابق', 'غير مطابق', 'غير قابل', 'أيام', 'المتوسط اليومي', 'من المستهدف'], R.evaluators.map((e) => [h('span', { class: 'light ' + e.light }), e.name, e.done, e.ok, e.nc, e.na, e.days, e.avg, e.pct + '%']))),
     h('div', { class: 'card' }, h('h2', {}, 'المطابقة حسب الخدمة والقناة'), table(['الخدمة والقناة', 'المقيّم', 'مطابق', 'غير مطابق', 'النسبة'], R.byService.map((x) => [x.k, x.done, x.ok, x.nc, x.rate + '%']))),
     h('div', { class: 'card' }, h('h2', {}, 'أسباب عدم المطابقة'), table(['السبب', 'العدد'], R.byReason), h('h3', {}, 'نوع الخطأ'), table(['النوع', 'العدد'], R.byType), h('h3', {}, 'قابل للتصحيح'), table(['قابل للتصحيح', 'العدد'], R.byCorrectable)));
+}
+
+// ------------------------------------------------ 0.18: تقرير الملاحظات المخصص
+// يختار الفترة والقرار والأسباب والفلاتر، ويطلع التقرير Excel أو PDF يرسله للتحسين المستمر (هم ما يدخلون الصفحة)
+const FIND_COLS = [['caseNo', 'رقم الحالة'], ['service', 'الخدمة'], ['channel', 'الجهة المعالجة'], ['sampleType', 'نوع العينة'], ['evalDate', 'تاريخ التقييم'], ['decision', 'القرار'],
+  ['ncReason', 'سبب عدم المطابقة'], ['ncDesc', 'وصف عدم المطابقة'], ['errorType', 'نوع الخطأ'], ['severity', 'الدرجة'], ['refType', 'نوع المرجع'], ['refId', 'رقم المرجع'],
+  ['correctable', 'قابل للتصحيح'], ['toCorrect', 'البيانات المراد تصحيحها'], ['naReason', 'سبب عدم القابلية'], ['notes', 'الملاحظات والمقترحات']];
+const NAME_COLS = [['auditor', 'المدقق'], ['registrar', 'المسجل']];
+function multiPick(F, key, label, options, show = (x) => x) {
+  const sel = F[key] ||= [];
+  const sum = sel.length ? (sel.length === 1 ? show(sel[0]) : `${sel.length} مختارة`) : 'الكل';
+  const boxes = options.map((o) => h('label', { class: 'mp-opt', 'data-t': show(o) }, h('input', { type: 'checkbox', checked: sel.includes(o), onchange: (e) => {
+    F[key] = e.target.checked ? [...sel, o] : sel.filter((x) => x !== o); F._open = key; renderTab(); } }), ' ', show(o)));
+  const search = options.length > 8 ? h('input', { type: 'search', class: 'mp-search', placeholder: 'ابحث…', oninput: (e) => {
+    const q = e.target.value.trim(); boxes.forEach((b) => { b.hidden = !!q && !b.dataset.t.includes(q); }); } }) : null;
+  return h('details', { class: 'mpick', open: F._open === key, ontoggle: (e) => { if (e.target.open) F._open = key; else if (F._open === key) F._open = ''; } },
+    h('summary', {}, h('b', {}, label + ': '), sum),
+    h('div', { class: 'mp-body' }, search, h('div', { class: 'row' },
+      h('button', { class: 'btn sec', type: 'button', onclick: () => { F[key] = []; F._open = key; renderTab(); } }, 'الكل (بدون تحديد)')), h('div', { class: 'mp-list' }, boxes)));
+}
+function findingsSheets(R, F) {
+  const cols = [...FIND_COLS, ...(F.names ? NAME_COLS : [])];
+  const filt = C.FINDINGS_FILTERS.filter(([k]) => k !== 'decisions' && (F[k] || []).length).map(([k, l]) => [l, F[k].map((v) => (k === 'services' ? svcName(v) : v)).join('، ')]);
+  return [
+    { name: 'الملخص', headers: ['البند', 'القيمة'], rows: [['الفترة', `${F.from} إلى ${F.to}`], ['القرار', R.decisions.join('، ')], ...filt,
+      ['المقيّم في الفترة (حسب الفلاتر)', R.evaluated], ['مطابق + غير مطابق', R.assessed], ['غير مطابق', R.ncAll], ['نسبة عدم المطابقة', fmtPct(R.ncRate)], ['حالات التقرير', R.found]] },
+    { name: 'الحالات', headers: cols.map((c) => c[1]), rows: R.rows.map((r) => cols.map(([k]) => r[k])) },
+    { name: 'حسب السبب', headers: ['السبب', 'العدد'], rows: R.byReason },
+    { name: 'حسب الخدمة والجهة', headers: ['الخدمة - الجهة المعالجة', 'المقيّم (مطابق + غير مطابق)', 'غير مطابق', 'نسبة عدم المطابقة', 'حالات التقرير'], rows: R.byService.map((x) => [x.k, x.assessed, x.nc, x.rate + '%', x.found]) },
+    { name: 'نوع الخطأ والدرجة', headers: ['البند', 'القيمة', 'العدد'], rows: [...R.byType.map(([k, v]) => ['نوع الخطأ', k, v]), ...R.bySeverity.map(([k, v]) => ['الدرجة', k, v]), ...R.byCorrectable.map(([k, v]) => ['قابل للتصحيح', k, v]), ...R.byRef.map(([k, v]) => ['المرجع', k, v])] },
+    { name: 'حسب الشهر', headers: ['الشهر', 'العدد'], rows: R.byMonth },
+  ];
+}
+function printFindings(R, F, title) {
+  const sheets = findingsSheets(R, F);
+  const tbl = (sh, cls = '') => h('table', { class: cls }, h('thead', {}, h('tr', {}, sh.headers.map((x) => h('th', {}, x)))), h('tbody', {}, sh.rows.map((r) => h('tr', {}, r.map((c) => h('td', {}, c ?? ''))))));
+  const area = h('div', { id: 'printArea' }, h('h1', {}, title), h('p', {}, `${S.view.settings.unitName || 'وحدة جودة التصرفات'} · أُعد في ${today()}`),
+    sheets.filter((sh) => sh.rows.length).map((sh) => h('section', {}, h('h2', {}, sh.name), tbl(sh, sh.name === 'الحالات' ? 'wide' : ''))));
+  document.getElementById('printArea')?.remove();
+  document.body.append(area); document.body.classList.add('printing');
+  const done = () => { document.body.classList.remove('printing'); area.remove(); };
+  try { window.addEventListener('afterprint', done, { once: true }); window.print(); setTimeout(() => { if (document.body.classList.contains('printing')) done(); }, 60000); }
+  catch { done(); toast('المتصفح منع الطباعة', true); }
+}
+function tabFindings() {
+  const F = (S.filters.find ||= { from: today().slice(0, 8) + '01', to: today(), decisions: [C.DECISIONS.NC], names: false, title: '' });
+  const O = C.findingsOptions(S.view);
+  const R = C.findingsReport(S.view, F);
+  const title = F.title || `تقرير الملاحظات المرصودة ${F.from} إلى ${F.to}`;
+  const set = (k) => (e) => { F[k] = e.target.value; renderTab(); };
+  const show = { services: svcName };
+  const preview = R.rows.slice(0, 50);
+  return h('div', {},
+    h('div', { class: 'card new18' }, h('h2', {}, 'تقرير الملاحظات'),
+      h('div', { class: 'muted' }, 'اختر الفترة والفلاتر، وطلّع التقرير Excel أو PDF وأرسله للتحسين المستمر. التقرير ما فيه اسم المقيّم، والتحسين ما يدخل الصفحة. «غير مطابق» اللي ينتظر مصادقة القائد ما يدخل.'),
+      h('div', { class: 'row' }, h('label', {}, 'من', h('input', { type: 'date', value: F.from, onchange: set('from') })), h('label', {}, 'إلى', h('input', { type: 'date', value: F.to, onchange: set('to') })),
+        h('button', { class: 'btn sec', onclick: () => { F.from = today().slice(0, 8) + '01'; F.to = today(); renderTab(); } }, 'هذا الشهر'),
+        h('button', { class: 'btn sec', onclick: () => { const d = C.addDays(today().slice(0, 8) + '01', -1); F.from = d.slice(0, 8) + '01'; F.to = d; renderTab(); } }, 'الشهر الماضي'),
+        h('button', { class: 'btn sec', onclick: () => { const m = Number(today().slice(5, 7)); const q = String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, '0'); F.from = today().slice(0, 5) + q + '-01'; F.to = today(); renderTab(); } }, 'هذا الربع')),
+      h('div', { class: 'mp-grid' }, C.FINDINGS_FILTERS.map(([k, l]) => multiPick(F, k, l, O[k], show[k]))),
+      h('div', { class: 'row' }, h('label', {}, 'عنوان التقرير', h('input', { type: 'text', value: F.title, placeholder: title, style: 'min-width:280px', onchange: set('title') })),
+        h('label', {}, h('input', { type: 'checkbox', checked: F.names, onchange: (e) => { F.names = e.target.checked; renderTab(); } }), ' أضف اسم المدقق والمسجل'),
+        h('button', { class: 'btn sec', onclick: () => { S.filters.find = null; renderTab(); } }, 'تصفير الفلاتر')),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => exportDialog(findingsSheets(R, F), `${title}.xlsx`.replace(/[\\/:*?"<>|]/g, '-')) }, 'تصدير Excel'),
+        h('button', { class: 'btn', onclick: () => printFindings(R, F, title) }, 'طباعة أو حفظ PDF'))),
+    h('div', { class: 'grid' }, kpi('حالات التقرير', R.found), kpi('منها غير مطابق', R.ncFound), kpi('المقيّم في الفترة', R.evaluated), kpi('نسبة عدم المطابقة', fmtPct(R.ncRate))),
+    h('div', { class: 'card' }, h('h2', {}, 'حسب السبب'), R.byReason.length ? table(['السبب', 'العدد'], R.byReason) : h('div', { class: 'muted' }, 'ما فيه غير مطابق بهالفلاتر')),
+    h('div', { class: 'card' }, h('h2', {}, 'حسب الخدمة والجهة المعالجة'), table(['الخدمة - الجهة', 'المقيّم', 'غير مطابق', 'النسبة', 'حالات التقرير'], R.byService.map((x) => [x.k, x.assessed, x.nc, x.rate + '%', x.found]))),
+    h('div', { class: 'card' }, h('h2', {}, 'نوع الخطأ والدرجة'), h('div', { class: 'grid2' }, table(['نوع الخطأ', 'العدد'], R.byType), table(['الدرجة', 'العدد'], R.bySeverity), table(['قابل للتصحيح', 'العدد'], R.byCorrectable), table(['المرجع', 'العدد'], R.byRef))),
+    h('div', { class: 'card' }, h('h2', {}, `الحالات (${R.rows.length})${R.rows.length > preview.length ? ' — أول 50 هنا، والكل في التصدير' : ''}`),
+      table(FIND_COLS.slice(0, 13).map((c) => c[1]), preview.map((r) => FIND_COLS.slice(0, 13).map(([k]) => (k === 'decision' ? decPill(r[k]) : r[k]))))));
 }
 
 // ------------------------------------------------ الإعدادات
