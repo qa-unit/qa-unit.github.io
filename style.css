@@ -99,6 +99,18 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-start; margin-t
 .log-diff b { color: var(--ink); }
 .login .card input { width: 100%; }
 .note.warn { background: #fdf0ec; border-color: #f0c7b8; border-inline-start-color: var(--brick); }
+
+/* 0.18: شريط المستهدف اليومي */
+.tbar { position: relative; height: 26px; min-width: 210px; background: #e3eaf1; border-radius: 6px; margin: 14px 0 4px; overflow: visible; }
+.tbar i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 6px; background: #b4552f; }
+.tbar.met i { background: var(--ok); }
+.tbar b { position: absolute; inset-inline-start: 8px; top: 2px; color: #fff; font-size: 14px; text-shadow: 0 0 3px rgba(0,0,0,.65); }
+.tbar s { position: absolute; top: -14px; bottom: -2px; border-inline-start: 2px solid var(--ink); font-size: 11px; line-height: 13px; padding-inline-start: 3px; text-decoration: none; font-weight: 700; }
+.lv { font-weight: 700; white-space: nowrap; color: #9a3d1c; } .lv.met { color: #17703a; }
+.dtext p { margin: 0 0 6px; font-size: 16px; line-height: 1.8; }
+@media print { .tabsbar, .noprint, .who, #localbar, .toast, .demo-bar { display: none !important; } body { background: #fff; } .card { break-inside: avoid; box-shadow: none; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+.daily .tbl-wrap { max-height: none; } .daily .grid { margin-bottom: 16px; }
+
 /* 0.18: تقرير الملاحظات (الجديد بالأخضر) */
 .card.new18 { border-inline-start: 5px solid var(--green); }
 .card.new18 h2 { color: var(--green); }
@@ -110,7 +122,7 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-start; margin-t
 .mp-opt { display: block; font-size: 13px; }
 .mp-search { width: 100%; margin-bottom: 6px; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
-#printArea { display: none; }
+#printArea { display: none; page: findings; }
 @media print {
   body.printing > *:not(#printArea) { display: none !important; }
   body.printing #printArea { display: block; font-family: Cairo, sans-serif; direction: rtl; color: #000; }
@@ -120,4 +132,4 @@ dialog .actions { display: flex; gap: 8px; justify-content: flex-start; margin-t
   #printArea th, #printArea td { border: 1px solid #999; padding: 3px 4px; text-align: right; }
   #printArea tr { page-break-inside: avoid; }
 }
-@page { size: A4 landscape; margin: 10mm; }
+@page findings { size: A4 landscape; margin: 10mm; }

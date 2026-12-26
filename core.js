@@ -2,7 +2,7 @@
 // كل القواعد هنا. الخادم يستدعي نفس الدوال، فالمتصفح ما يقدر يتجاوز الصلاحيات في وضع الخادم.
 // لا يحتوي على أي بيانات حقيقية.
 
-export const VERSION = '0.18';
+export const VERSION = '0.19';
 
 // ---------------------------------------------------------------- القوائم الثابتة
 export const SERVICES = [
@@ -1157,6 +1157,38 @@ function diffVals(prev, next) {
 }
 function pick(o, keys) { const r = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; }
 function blind(s) { const r = { ...s }; for (const f of EVAL_FIELDS) delete r[f.key]; delete r.evaluatorId; delete r.evaluatorName; r.blind = true; return r; }
+
+// ---------------------------------------------------------------- التقرير اليومي (0.18)
+// المنجز = كل طلب قفله المقيّم اليوم وينحسب له. نسبة عدم المطابقة = غير مطابق ÷ (مطابق + غير مطابق)،
+// بدون العينة الانتقائية الموجهة (لأنها مختارة). اللي ينتظر مصادقة القائد محسوب، والنسبة تنكتب «مبدئية» لين يصادق
+// (لو استبعدناه تطلع النسبة 0% كل يوم قبل المصادقة، وهذا مضلل).
+export function ncRate(rows) {
+  const r = rows.filter((s) => s.sampleType !== SAMPLE_TYPES.DIRECTED && [DECISIONS.OK, DECISIONS.NC].includes(s.decision));
+  const nc = r.filter((s) => s.decision === DECISIONS.NC), pending = nc.filter((s) => s.ncConfirm === 'pending').length;
+  return { base: r.length, nc: nc.length, pending, rate: r.length ? nc.length / r.length : null };
+}
+export function targetLevel(done, st) { return done >= st.perEvaluator ? 'met' : 'below'; }
+export function dailyReport(view, day) {
+  const st = view.settings, target = st.perEvaluator;
+  const all = Object.values(view.samples).filter((s) => !s.blind);
+  const done = all.filter((s) => s.status === 'evaluated' && s.closedDate === day && s.counted !== false && s.decision !== DECISIONS.NA);
+  // طلبات عليها مراجعة ثانية مفتوحة: صاحبها مخفي عن القائد، فتنحسب بالإجمالي بدون اسم
+  const hidden = Object.values(view.samples).filter((s) => s.blind && s.status === 'evaluated' && s.closedDate === day && s.counted !== false).length;
+  const given = all.filter((s) => s.drawDate === day && s.sampleType !== SAMPLE_TYPES.RESERVE && s.evaluatorId);
+  const present = new Set(view.presence?.[day] || []);
+  const ids = [...new Set([...present, ...given.map((s) => s.evaluatorId), ...done.map((s) => s.evaluatorId)])].filter(Boolean);
+  const people = ids.map((id) => {
+    const d = done.filter((s) => s.evaluatorId === id), n = (x) => d.filter((s) => s.decision === x).length;
+    return { id, name: view.employees[id]?.name || id, present: present.has(id), given: given.filter((s) => s.evaluatorId === id).length, done: d.length, ok: n(DECISIONS.OK), nc: n(DECISIONS.NC), na: n(DECISIONS.NA),
+      confirm: d.filter((s) => s.ncConfirm === 'pending').length, wait: all.filter((s) => s.evaluatorId === id && s.status === 'waiting').length, left: Math.max(0, target - d.length), level: targetLevel(d.length, st), rate: ncRate(d) };
+  }).sort((a, b) => b.done - a.done || a.name.localeCompare(b.name, 'ar'));
+  const count = (f) => Object.entries(done.filter((s) => s.decision === DECISIONS.NC).reduce((o, s) => { const k = f(s) || '—'; o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]);
+  const bySvc = [...new Set(done.map((s) => s.service))].map((k) => { const r = done.filter((s) => s.service === k); return { k, done: r.length, ...ncRate(r) }; }).sort((a, b) => b.done - a.done);
+  // اللي أنجز وما انسجل حضوره محسوب بالمستهدف، عشان البسط والمقام لنفس الناس
+  const team = people.filter((p) => p.present || p.done), n = team.length;
+  return { day, target, present: n, unmarked: team.filter((p) => !p.present).length, hidden, people, done: done.length + hidden, total: n * target, met: team.filter((p) => p.level === 'met').length,
+    given: given.length, rate: ncRate(done), confirm: done.filter((s) => s.ncConfirm === 'pending').length, waiting: all.filter((s) => s.status === 'waiting').length, holds: all.filter((s) => s.sampleType === SAMPLE_TYPES.HOLD && s.status !== 'evaluated').length, reasons: count((s) => s.ncReason), services: bySvc };
+}
 
 // ---------------------------------------------------------------- التقارير
 export function report(view, { from, to, kind = '' }) {

@@ -1,9 +1,9 @@
 // app.js — واجهة صفحة توزيع العينات وأرشفة التقييم
-import * as C from './core.js?v=0.18';
-import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.18';
-import { buildXlsx, download } from './xlsx.js?v=0.18';
-import { demoPaste } from './demo.js?v=0.18';
-import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.18';
+import * as C from './core.js?v=0.19';
+import { detectMode, serverStore, demoStore, cloudStore } from './store.js?v=0.19';
+import { buildXlsx, download } from './xlsx.js?v=0.19';
+import { demoPaste } from './demo.js?v=0.19';
+import { readTableFile, rowsToTsv } from './xlsxread.js?v=0.19';
 
 const $ = (s, el = document) => el.querySelector(s);
 const S = { store: null, view: null, tab: '', filters: {} };
@@ -104,7 +104,7 @@ function tabsFor() {
   if (can('ncNotify') || can('archiveAll')) t.push(['nc', 'عدم المطابقة']);
   if (can('review') || can('reviewDraw')) t.push(['review', 'المراجعة الثانية']);
   t.push(['excellence', can('excellence') ? 'تميز العمليات' : 'الاستفسارات والمكتبة']);
-  if (can('reports')) t.push(['reports', 'التقارير']);
+  if (can('reports')) { t.push(['daily', 'التقرير اليومي']); t.push(['reports', 'التقارير']); }
   if (can('findingsReport')) t.push(['findings', 'تقرير الملاحظات']);
   if (can('settings') || can('employees') || can('editReasons')) t.push(['settings', 'الإعدادات']);
   if (can('viewLog')) t.push(['log', 'سجل العمليات']);
@@ -122,40 +122,26 @@ function renderTabs() {
 }
 function renderTab() {
   const m = $('#main');
-  const fn = { today: tabToday, draw: tabDraw, mine: tabMine, archive: tabArchive, nc: tabNc, review: tabReview, reports: tabReports, findings: tabFindings, settings: tabSettings, log: tabLog, excellence: tabExcellence }[S.tab];
+  const fn = { today: tabToday, draw: tabDraw, mine: tabMine, archive: tabArchive, nc: tabNc, review: tabReview, reports: tabReports, daily: tabDaily, findings: tabFindings, settings: tabSettings, log: tabLog, excellence: tabExcellence }[S.tab];
   m.replaceChildren(fn ? fn() : h('div', { class: 'card' }, 'ما فيه شي لدورك هنا.'));
 }
 
 // ------------------------------------------------ لوحة اليوم
 function tabToday() {
-  const d = today(); const st = S.view.settings;
+  const d = today();
   const all = Object.values(S.view.samples);
   const drawnToday = all.filter((s) => s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE);
   const doneToday = all.filter((s) => s.status === 'evaluated' && s.closedDate === d && s.counted !== false);
-  const present = (S.view.presence?.[d] || []).length;
-  const target = present * st.perEvaluator;
+  const R = C.dailyReport(S.view, d);
   const waiting = all.filter((s) => s.status === 'waiting');
   const naPending = all.filter((s) => s.needsApproval === 'pending');
   const holdsOpen = all.filter((s) => s.sampleType === C.SAMPLE_TYPES.HOLD && s.status !== 'evaluated');
-  const per = {};
-  for (const s of all.filter((s) => s.drawDate === d || s.closedDate === d)) {
-    if (!s.evaluatorId) continue;
-    const p = (per[s.evaluatorId] ||= { given: 0, done: 0, wait: 0 });
-    if (s.drawDate === d && s.sampleType !== C.SAMPLE_TYPES.RESERVE) p.given++;
-    if (s.status === 'evaluated' && s.closedDate === d && s.counted !== false) p.done++;
-    if (s.status === 'waiting') p.wait++;
-  }
-  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
-  const light = (p) => (p >= st.statusGreen ? 'green' : p >= st.statusYellow ? 'yellow' : 'red');
   return h('div', {},
     h('div', { class: 'grid' },
-      kpi('الحاضرين اليوم', present), kpi('المستهدف اليوم', target), kpi('المسحوب اليوم', drawnToday.length),
-      kpi('المقيّم اليوم', doneToday.length), kpi('نسبة الإنجاز', pct(doneToday.length, target) + '%'),
+      kpi('المنجز اليوم', doneToday.length), kpi(`من المستهدف (${R.total})`, pctOf(R.done, R.total)),
+      kpi('وصلوا المستهدف', `${R.met} من ${R.present}`), kpi(R.rate.pending ? 'عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate)), kpi('المسحوب اليوم', drawnToday.length),
       kpi('معلقة ما تقيّمت', holdsOpen.length), kpi('بانتظار مستند', waiting.length), kpi('غير قابل بانتظار اعتماد', naPending.length)),
-    h('div', { class: 'card' }, h('h2', {}, 'إنجاز المقيّمين اليوم'),
-      Object.keys(per).length ? table(['المقيّم', 'الموزع له', 'المنجز', 'بانتظار مستند', 'الإنجاز', ''],
-        Object.entries(per).map(([id, p]) => { const x = pct(p.done, st.perEvaluator); return [empName(id), p.given, p.done, p.wait, h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, x)}%` })), h('span', {}, h('span', { class: 'light ' + light(x) }), ' ', x + '%')]; }))
-        : h('div', { class: 'muted' }, 'ما فيه توزيع اليوم للحين.')),
+    h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', { style: 'flex:1' }, 'إنجاز المقيّمين اليوم'), can('reports') ? h('button', { class: 'btn sec', onclick: () => { S.tab = 'daily'; S.dailyDay = d; renderTabs(); renderTab(); } }, 'التقرير اليومي') : null), peopleTable(R)),
     specAlert(d),
     confirmCard(d),
     reviewCounts(), reasonsAlert(),
@@ -165,6 +151,43 @@ function tabToday() {
       naPending.length ? h('div', {}, h('h3', {}, '«غير قابل للتقييم» — يحتاج اعتماد'), table(['رقم الحالة', 'المقيّم', 'نتيجة الطلب', 'السبب', 'الملاحظة', ''],
         naPending.map((s) => [s.caseNo, empName(s.evaluatorId), s.naOutcome || C.fileOutcome(s) || '—', s.naReason, s.notes, h('span', {}, h('button', { class: 'btn', onclick: () => run(() => act('approveNA', { id: s.id, approve: true }), 'تم الاعتماد') }, 'اعتماد'), ' ',
           h('button', { class: 'btn sec', onclick: () => run(() => act('approveNA', { id: s.id, approve: false }), 'رجع للمقيّم') }, 'إرجاع'))]))) : null) : null);
+}
+// ------------------------------------------------ المستهدف اليومي (0.18)
+const pctOf = (a, b) => { if (!b) return '—'; const p = Math.round((a / b) * 100); return (a < b && p >= 100 ? 99 : p) + '%'; };
+const fmtRate = (r) => (r.rate == null ? '—' : (Math.round(r.rate * 1000) / 10) + '%');
+const TLEVEL = { met: 'وصل المستهدف', below: 'تحت المستهدف' };
+function targetBar(n) {
+  const a = S.view.settings.perEvaluator, max = Math.max(a * 1.1, n), lv = C.targetLevel(n, S.view.settings), x = (v) => Math.min(100, (v / max) * 100) + '%';
+  return h('div', { class: 'tbar ' + lv, role: 'img', 'aria-label': `${n} طلب من ${a}` }, h('i', { style: `width:${x(n)}` }), h('s', { style: `inset-inline-start:${x(a)}` }, a), h('b', {}, n));
+}
+function peopleTable(R) {
+  return R.people.length ? table(['المقيّم', 'الموزع له', 'المنجز مقابل المستهدف', 'الحالة', 'الباقي', 'مطابق', 'غير مطابق', 'نسبة عدم المطابقة', 'بانتظار مستند'],
+    R.people.map((p) => [p.name + (p.present ? '' : ' (مو مسجل حاضر)'), p.given, targetBar(p.done), h('span', { class: 'lv ' + p.level }, TLEVEL[p.level]), p.left || '', p.ok, p.nc, p.rate.base ? `${fmtRate(p.rate)} (${p.rate.nc} من ${p.rate.base})` : '—', p.wait || '']))
+    : h('div', { class: 'muted' }, 'ما فيه حضور ولا توزيع لهاليوم.');
+}
+function dailyText(R) {
+  const L = [`التقرير اليومي لتقييم العينات، ${R.day}`, `المنجز: ${R.done} طلب من ${R.present} مقيّم.${R.unmarked ? ` منهم ${R.unmarked} أنجز وما انسجل حضوره.` : ''}`, `المستهدف ${R.target} للمقيّم: ${pctOf(R.done, R.total)} (${R.done} من ${R.total})، ووصله ${R.met} من ${R.present}.`,
+    `نسبة عدم المطابقة${R.rate.pending ? ' المبدئية' : ''}: ${fmtRate(R.rate)} (${R.rate.nc} من ${R.rate.base})، بدون العينة الموجهة.${R.rate.pending ? ` منها ${R.rate.pending} تنتظر مصادقة القائد، فالرقم ممكن يتغير.` : ''}`];
+  if (R.reasons.length) L.push(`أكثر الأسباب: ${R.reasons.slice(0, 3).map(([k, n]) => `${k} (${n})`).join('، ')}.`);
+  const low = R.people.filter((p) => (p.present || p.done) && p.level === 'below'); if (R.hidden) L.push(`${R.hidden} طلب عليها مراجعة ثانية مفتوحة: محسوبة في الإجمالي، وصاحبها مخفي. فإنجاز المقيّمين أقل من الفعلي لين تنتهي المراجعة.`); else if (low.length) L.push(`تحت المستهدف: ${low.map((p) => `${p.name} (${p.done})`).join('، ')}.`);
+  L.push(`المفتوح الحين: ${R.holds} معلقة ما تقيّمت، و${R.waiting} بانتظار مستند.`); return L.join('\n');
+}
+function tabDaily() {
+  // يفتح على آخر يوم فيه تقييم (مفيد يوم الجمعة والسبت)
+  const d = (S.dailyDay ||= Object.values(S.view.samples).reduce((m, s) => (s.status === 'evaluated' && s.closedDate > m && s.closedDate <= today() ? s.closedDate : m), '') || today()), R = C.dailyReport(S.view, d);
+  const go = (v) => { S.dailyDay = v; if (S.store.mode === 'cloud' && v < S.store.fromDate) run(() => S.store.loadFrom(v)); else renderTab(); };
+  const sheets = () => [
+    { name: 'الملخص', headers: ['البند', 'القيمة'], rows: [['التاريخ', R.day], ['المقيّمين المحسوبين', R.present], ['منهم ما انسجل حضوره', R.unmarked], ['عليها مراجعة ثانية (بدون اسم)', R.hidden], ['المنجز', R.done], [`المستهدف (${R.target} للمقيّم)`, R.total], ['نسبة المستهدف', pctOf(R.done, R.total)], ['وصلوا المستهدف', R.met], ['غير مطابق', R.rate.nc], ['المقيّم (مطابق + غير مطابق)', R.rate.base], [R.rate.pending ? 'نسبة عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate)], ['منها بانتظار مصادقة القائد', R.rate.pending], ['معلقة ما تقيّمت (الحين)', R.holds], ['بانتظار مستند (الحين)', R.waiting]] },
+    { name: 'المقيّمين', headers: ['المقيّم', 'حاضر', 'الموزع له', 'المنجز', 'الحالة', 'الباقي', 'مطابق', 'غير مطابق', 'غير قابل', 'نسبة عدم المطابقة', 'بانتظار مستند'], rows: R.people.map((p) => [p.name, p.present ? 'نعم' : 'لا', p.given, p.done, TLEVEL[p.level], p.left, p.ok, p.nc, p.na, fmtRate(p.rate), p.wait]) },
+    { name: 'الخدمات', headers: ['الخدمة', 'المنجز', 'غير مطابق', 'نسبة عدم المطابقة'], rows: R.services.map((x) => [svcName(x.k), x.done, x.nc, fmtRate(x)]) },
+    { name: 'أسباب عدم المطابقة', headers: ['السبب', 'العدد'], rows: R.reasons }];
+  return h('div', { class: 'daily' },
+    h('div', { class: 'card noprint' }, h('div', { class: 'row' }, h('button', { class: 'btn sec', onclick: () => go(C.prevWorkDay(d)) }, 'يوم العمل السابق'), h('label', {}, 'اليوم', h('input', { type: 'date', value: d, max: today(), onchange: (e) => e.target.value && go(e.target.value) })), h('button', { class: 'btn sec', onclick: () => go(today()) }, 'روح لليوم'),
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(dailyText(R)); toast('انسخ التقرير، الصقه في الإيميل'); } catch { toast('المتصفح منع النسخ', true); } } }, 'نسخ النص'), h('button', { class: 'btn', onclick: () => exportDialog(sheets(), `التقرير اليومي ${d}.xlsx`) }, 'تصدير Excel'), h('button', { class: 'btn sec', onclick: () => print() }, 'طباعة أو PDF'))),
+    h('div', { class: 'card' }, h('h2', {}, `التقرير اليومي، ${d}`), globalThis.__LOCAL__ ? h('div', { class: 'note' }, 'بيانات تجريبية: الأسماء والأرقام مخترعة.') : null, h('div', { class: 'dtext' }, dailyText(R).split('\n').slice(1).map((t) => h('p', {}, t)))),
+    h('div', { class: 'grid' }, kpi('المنجز', R.done), kpi(`من المستهدف (${R.total})`, pctOf(R.done, R.total)), kpi('وصلوا المستهدف', `${R.met} من ${R.present}`), kpi(R.rate.pending ? 'عدم المطابقة (مبدئية)' : 'نسبة عدم المطابقة', fmtRate(R.rate))),
+    h('div', { class: 'card' }, h('h2', {}, 'المقيّمين'), peopleTable(R)),
+    h('div', { class: 'card' }, h('h2', {}, 'حسب الخدمة'), R.services.length ? table(['الخدمة', 'المنجز', 'غير مطابق', 'نسبة عدم المطابقة'], R.services.map((x) => [svcName(x.k), x.done, x.nc, fmtRate(x)])) : h('div', { class: 'muted' }, 'ما فيه تقييم بهاليوم.'), R.reasons.length ? [h('h3', {}, 'أسباب عدم المطابقة'), table(['السبب', 'العدد'], R.reasons)] : null));
 }
 const kpi = (l, v) => h('div', { class: 'kpi' }, h('div', { class: 'v' }, v), h('div', { class: 'l' }, l));
 function table(heads, rows, opts = {}) {
@@ -366,6 +389,7 @@ function tabMine() {
     .sort((a, b) => (b.reviewAt || '').localeCompare(a.reviewAt || ''));
   return h('div', {}, results.length ? myReviewCard(results) : null,
     h('div', { class: 'grid' }, kpi('باقي علي', open.filter((s) => s.sampleType !== C.SAMPLE_TYPES.RESERVE).length), kpi('خلصت اليوم (ينحسب)', done.filter((s) => s.counted !== false).length), kpi('المستهدف', S.view.settings.perEvaluator), kpi('احتياط', open.filter((s) => s.sampleType === C.SAMPLE_TYPES.RESERVE).length)),
+    h('div', { class: 'card' }, h('h2', {}, 'إنجازي اليوم'), targetBar(done.filter((s) => s.counted !== false).length)),
     h('div', { class: 'card' }, h('h2', {}, 'الطلبات الموزعة لي'), h('div', { class: 'muted' }, 'المعلقة أول. الاحتياط آخر شي، تفتحه بس إذا خلصت أو طلب ما ينفع.'),
       open.length ? table(['النوع', 'رقم الحالة', 'الخدمة', 'القناة', 'حالة الطلب', 'رقم العقار', 'القرار', ''], open.map((s) => [s.sampleType, s.caseNo, svcName(s.service), s.channel, s.snStatus, s.propertyNo, decPill(s.decision), s.status === 'waiting' ? h('span', { class: 'muted' }, 'بانتظار مستند لين ' + s.waitDue) : s.ncConfirm === 'returned' ? h('span', { class: 'err' }, 'رجّعه القائد: ' + s.returnReason) : '']), { onRow: (i) => evalDialog(open[i]) })
         : h('div', { class: 'muted' }, 'ما عليك شي حالياً.')),
